@@ -166,6 +166,14 @@ same unmodified pinned source in its own build tree, defaulting this option to
 reconfigure with `-DETISS_ENABLE_SYNCTIME_EXCEPTIONS=ON`. FIVP configuration
 does not modify an installed ETISS package; rebuild an incompatible installation
 with the required option instead of adding a definition only to its consumers.
+
+The source fallback also builds every architecture/JIT plugin registered by
+ETISS's configuration, including optional JITs only when enabled. These shared
+libraries are loaded at runtime from `<build>/lib/etiss/lib/plugins/`; linking
+`libETISS.so` alone does not build them. The `etiss-sc` target depends on the
+`fivp-etiss-plugins` aggregate, so normal and explicit simulator-target builds
+include the plugins. Installed ETISS packages must already supply their plugins.
+
 Rebuild installed ETISS packages prepared with the retired
 `etiss.patch` to remove its ISA exclusions and reserved-instruction termination
 behavior.

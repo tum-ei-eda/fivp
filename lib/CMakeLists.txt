@@ -23,6 +23,17 @@ if(NOT TARGET ETISS)
         fivp_dependency_path(etiss FIVP_ETISS_SOURCE_DIR)
         fivp_export_dependency(etiss "${FIVP_ETISS_SOURCE_DIR}" FIVP_ETISS_PREPARED_DIR)
         add_subdirectory("${FIVP_ETISS_PREPARED_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/etiss" EXCLUDE_FROM_ALL)
+        # EXCLUDE_FROM_ALL omits dynamically loaded plugins unless a runtime
+        # consumer depends on them. ETISS registers configured targets here.
+        file(STRINGS "${CMAKE_CURRENT_BINARY_DIR}/etiss/lib/plugins/list.txt" _etiss_plugin_entries)
+        add_custom_target(fivp-etiss-plugins)
+        foreach(entry IN LISTS _etiss_plugin_entries)
+            string(REGEX REPLACE ",.*$" "" plugin "${entry}")
+            if(NOT TARGET "${plugin}")
+                message(FATAL_ERROR "ETISS registered an unknown plugin target: ${plugin}")
+            endif()
+            add_dependencies(fivp-etiss-plugins "${plugin}")
+        endforeach()
         # The pinned ETISS ELFIO only exports targets in standalone builds.
         install(TARGETS elfio EXPORT fivp-elfio-targets)
         install(EXPORT fivp-elfio-targets NAMESPACE elfio::
@@ -41,6 +52,10 @@ endif()
 # ETISS SystemC lib
 if (NOT TARGET etiss-sc)
     add_subdirectory("${FIVP_ETISS_SC_PATCHED_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/etiss-sc" EXCLUDE_FROM_ALL)
+endif()
+if(TARGET fivp-etiss-plugins)
+    # Plugins already link ETISS, so attach this dependency to its consumer.
+    add_dependencies(etiss-sc fivp-etiss-plugins)
 endif()
 
 ####################################################################################################

@@ -2,6 +2,16 @@
 # Copyright 2023 Chair of EDA, Technical University of Munich
 
 if(BUILD_TESTING)
+    if(TARGET fivp-etiss-plugins)
+        get_target_property(_etiss_plugins fivp-etiss-plugins MANUALLY_ADDED_DEPENDENCIES)
+        add_executable(etiss_plugins etiss_plugins.cpp)
+        target_link_libraries(etiss_plugins PRIVATE ETISS::etiss)
+        # Use the production consumer dependency, not explicit plugin targets.
+        add_dependencies(etiss_plugins etiss-sc)
+        add_test(NAME fivp::common::etiss_plugins COMMAND etiss_plugins ${_etiss_plugins})
+        set_tests_properties(fivp::common::etiss_plugins PROPERTIES TIMEOUT 15)
+    endif()
+
     # Check the parser in both assertion modes without initializing a simulator.
     foreach(target runtime_arguments runtime_arguments_ndebug)
         add_executable(${target} runtime_arguments.cpp

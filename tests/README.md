@@ -34,6 +34,16 @@ and failure handling. It is registered as
 `fivp::common::dependencies` in CTest. Real Bender checkout and simulator builds
 are separate integration checks.
 
+For source-fallback ETISS builds, `fivp::common::etiss_plugins` checks startup
+loading of every configured architecture/JIT library and creation of the registered
+architectures and JITs. Its build uses the same `etiss-sc` dependency as FIVP;
+it does not request plugin targets directly. No RTL simulation is needed:
+
+```sh
+cmake --build build --target etiss_plugins --parallel 2
+ctest --test-dir build -R '::etiss_plugins$' --output-on-failure
+```
+
 The opt-in [ETISS instruction and trap regression](etiss/README.md) checks the
 unmodified RV32 model's floating-point and atomic instructions, illegal
 instruction handling, and breakpoint traps. It uses the real ETISS JIT and
@@ -63,7 +73,8 @@ configured directory, also passing its `VP`, `MODE` and `BUILD_TYPE` so the
 Make defaults do not replace them. Use `PYTHON` to select the campaign-tools environment. The
 direct CMake/CTest examples below use `build` as a placeholder for that directory. After upgrading from
 the former `test/` layout, rerun CMake before building or running CTest.
-The shared suite currently contains 41 cases. Its TCP test binds localhost port
+The shared suite currently contains 41 cases, plus the plugin startup check
+when ETISS is built from source. Its TCP test binds localhost port
 26262 and uses `/tmp/dhash_asio.h5`; run it serially across build directories.
 
 The `runtime_arguments` and `runtime_arguments_ndebug` regressions exercise
