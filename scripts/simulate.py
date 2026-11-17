@@ -21,19 +21,42 @@ def get_tcp_port():
 
 
 @contextmanager
-def running_dhash_server(cmd, *, shutdown_timeout=5):
+def running_dhash_server(cmd, *, shutdown_timeout=5, log_path=None,
+                         ready_address=None, startup_timeout=10):
     """Run an optional Dhash server and reap it even if campaign work fails."""
     from subprocess import Popen, STDOUT, TimeoutExpired
     import signal
+    import socket
+    import time
 
+    if ready_address is not None and startup_timeout <= 0:
+        raise ValueError("Dhash startup timeout must be positive")
     if cmd is None:
         yield
         return
     # A file prevents verbose server output from filling an undrained pipe.
-    with tempfile.TemporaryFile() as output:
+    with (open(log_path, "w+b") if log_path is not None else tempfile.TemporaryFile()) as output:
         logging.info("> Launch DhashServer: %s", shlex.join(cmd))
         process = Popen(cmd, stdout=output, stderr=STDOUT)
         try:
+            if ready_address is not None:
+                deadline = time.monotonic() + startup_timeout
+                while True:
+                    if process.poll() is not None:
+                        raise ChildProcessError("Dhash server exited before accepting connections: " + shlex.join(cmd))
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise TimeoutError("Dhash server did not become ready within " + str(startup_timeout) + " seconds")
+                    try:
+                        with socket.create_connection(ready_address, timeout=min(0.1, remaining)):
+                            pass
+                        if process.poll() is not None:
+                            raise ChildProcessError("Dhash server exited during startup: " + shlex.join(cmd))
+                        break
+                    except (ConnectionError, socket.timeout, OSError) as error:
+                        if isinstance(error, ChildProcessError):
+                            raise
+                        time.sleep(min(0.05, max(0, deadline - time.monotonic())))
             yield
         finally:
             if process.poll() is None:
@@ -114,8 +137,16 @@ def gen_fivp_args_common(env_config_group_dict, temp_out_dir, *, checkpoint_run=
 
     return fivp_exe, fivp_args, vp
 
-def gen_fivp_args_referencerun(env_config_group_dict, reference_config_group_dict, temp_out_dir):
-    fivp_exe, fivp_args, vp = gen_fivp_args_common(env_config_group_dict, temp_out_dir, checkpoint_run=True)
+def gen_fivp_args_referencerun(env_config_group_dict, reference_config_group_dict, temp_out_dir,
+                              *, checkpoints=True):
+    fivp_exe, fivp_args, vp = gen_fivp_args_common(
+        env_config_group_dict, temp_out_dir, checkpoint_run=checkpoints)
+    if not checkpoints:
+        # Explicit override also wins over values loaded from response files.
+        fivp_args = [arg for arg in fivp_args
+                     if not arg.startswith(('--boot=', '--converge='))]
+        fivp_args.extend(['--boot=NONE', '--converge=NONE', '--force_rtl'])
+        return fivp_exe, fivp_args, vp
 
     fivp_args.append("--start_checkpoint=" + str(reference_config_group_dict['checkpoint_reference_start']))#][(0,0)]))
     fivp_args.append("--end_checkpoint=" + str(reference_config_group_dict['checkpoint_reference_end']))
@@ -226,11 +257,12 @@ def _experiment_diagnostic_dir(env, fault, returncode):
         f"e{returncode}_{fault['target_id']}_{fault['bit_offset']}_{fault['cycle']}")
 
 
-def run_reference(env_config_group_dict, reference_config_group, *, h5_file_path, h5_group_path):
+def run_reference(env_config_group_dict, reference_config_group, *, h5_file_path, h5_group_path,
+                  checkpoints=True):
     h5_output_args = _hdf5_output_args(h5_file_path, h5_group_path)
     with tempfile.TemporaryDirectory(prefix='fivp-') as out_dir:
         fivp_exe, fivp_args, _ = gen_fivp_args_referencerun(
-            env_config_group_dict, reference_config_group, out_dir)
+            env_config_group_dict, reference_config_group, out_dir, checkpoints=checkpoints)
         fivp_args.extend(h5_output_args)
         return _execute(fivp_exe, fivp_args, out_dir)
 
@@ -267,3 +299,77 @@ def run_simulate(env_config_group_dict, fault_config_group_dict, *, h5_file_path
 def run_replay(env_config_group_dict, fault_config_group_dict, h5_file_path, h5_group_path):
     return run_simulate(env_config_group_dict, fault_config_group_dict,
                         h5_file_path=h5_file_path, h5_group_path=h5_group_path)
+
+
+def run_prepared_reference(fivp_exe, args_file, *, directory, timeout=13000,
+                           dhash_server=None, cancel_event=None):
+    """Launch a prepared response file with isolated native output and Dhash.
+
+    The caller owns configuration and validation. This function creates a fresh
+    reference.h5/run, retains logs and command, and bounds the entire simulator
+    process group. It never samples or injects faults. Each concurrent call must
+    use a separate directory, including its own checkpoint and Dhash paths.
+    """
+    import h5py
+    import signal
+    import subprocess
+    import time
+
+    if timeout <= 0:
+        raise ValueError('timeout must be positive')
+    directory = Path(directory).resolve()
+    args_file = Path(args_file).resolve()
+    if not args_file.is_file():
+        raise ValueError('missing prepared response file: ' + str(args_file))
+    command = [os.fspath(fivp_exe), '--args-file', str(args_file)]
+    dhash_command = None
+    if dhash_server is not None:
+        database = directory / 'dhash.h5'
+        if database.exists():
+            raise FileExistsError(database)
+        port = get_tcp_port()
+        dhash_command = [os.fspath(dhash_server), str(port), str(database)]
+        command += ['--dhash_host_address=127.0.0.1', '--dhash_host_port=' + str(port)]
+    with h5py.File(directory / 'reference.h5', 'x') as output:
+        output.create_group('run')
+    (directory / 'command.txt').write_text(shlex.join(command) + '\n')
+    environment = os.environ.copy()
+    environment['SYSTEMC_DISABLE_COPYRIGHT_MESSAGE'] = '1'
+    started = time.monotonic()
+    with running_dhash_server(dhash_command, log_path=directory / 'dhash.log',
+                              ready_address=('127.0.0.1', port) if dhash_command else None,
+                              startup_timeout=min(timeout, 10)), (directory / 'simulation.log').open('wb') as log:
+        process = subprocess.Popen(command, cwd=directory, env=environment,
+                                   stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        def stop_process():
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.wait()
+
+        timed_out = cancelled = False
+        try:
+            deadline = time.monotonic() + timeout
+            while True:
+                remaining = deadline - time.monotonic()
+                cancelled = cancel_event is not None and cancel_event.is_set()
+                if cancelled or remaining <= 0:
+                    timed_out = not cancelled
+                    stop_process()
+                    break
+                try:
+                    process.wait(timeout=min(remaining, 0.25) if cancel_event is not None else remaining)
+                    break
+                except subprocess.TimeoutExpired:
+                    if cancel_event is not None:
+                        continue
+                    timed_out = True
+                    stop_process()
+                    break
+        except BaseException:
+            stop_process()
+            raise
+    return {'returncode': process.returncode, 'timed_out': timed_out,
+            'wall_seconds': time.monotonic() - started, 'dhash_started': dhash_command is not None,
+            'cancelled': cancelled}

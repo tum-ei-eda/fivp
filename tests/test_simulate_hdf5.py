@@ -60,6 +60,40 @@ class DhashServer(unittest.TestCase):
         process.send_signal.assert_not_called()
         process.kill.assert_not_called()
 
+    def test_ready_server_is_probed_before_caller_runs(self):
+        from contextlib import nullcontext
+        process = Mock()
+        process.poll.return_value = None
+        with patch('subprocess.Popen', return_value=process), \
+                patch('socket.create_connection', return_value=nullcontext()) as connect:
+            with simulate.running_dhash_server(['fake-dhash'], ready_address=('127.0.0.1', 2345)):
+                connect.assert_called_once()
+                self.assertEqual(connect.call_args.args[0], ('127.0.0.1', 2345))
+        process.send_signal.assert_called_once_with(signal.SIGINT)
+
+    def test_server_exit_before_ready_rejects_and_never_enters_caller(self):
+        process = Mock()
+        process.poll.return_value = 7
+        with patch('subprocess.Popen', return_value=process), patch('socket.create_connection') as connect:
+            with self.assertRaisesRegex(ChildProcessError, 'exited before'):
+                with simulate.running_dhash_server(['fake-dhash'], ready_address=('127.0.0.1', 2345)):
+                    self.fail('caller entered before server readiness')
+        connect.assert_not_called()
+        process.send_signal.assert_not_called()
+
+    def test_unready_server_is_bounded_and_reaped(self):
+        process = Mock()
+        process.poll.return_value = None
+        with patch('subprocess.Popen', return_value=process), \
+                patch('socket.create_connection', side_effect=ConnectionRefusedError), \
+                patch('time.monotonic', side_effect=[0, 0, 0.03, 0.11]), patch('time.sleep'):
+            with self.assertRaisesRegex(TimeoutError, 'did not become ready'):
+                with simulate.running_dhash_server(['fake-dhash'], ready_address=('127.0.0.1', 2345),
+                                                    startup_timeout=0.1):
+                    self.fail('caller entered with unavailable server')
+        process.send_signal.assert_called_once_with(signal.SIGINT)
+        process.wait.assert_called_once_with(timeout=5)
+
 
 FAKE_SIMULATOR = r'''
 import json
@@ -303,6 +337,85 @@ class NativeHdf5Simulation(unittest.TestCase):
         for dummy, expected in [(False, 'fivp::target_id::2'), (True, '__FIVP_DUMMY_TARGET__')]:
             xml = ET.fromstring(simulate.get_fi_cfg_str(2, 3, 17, dummy=dummy))
             self.assertEqual(xml.find('.//action[@type="BITFLIP"]/field').text, expected)
+
+
+class PreparedReferences(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.directory = Path(self.temp.name)
+        self.args_file = self.directory / 'run.args'
+        self.args_file.write_text('--mode RTL\n')
+
+    def test_native_group_process_log_and_no_implicit_dhash(self):
+        executable = self.directory / 'fake simulator'
+        executable.write_text('#!' + sys.executable + '\nprint("reference-output")\n')
+        executable.chmod(0o755)
+        with patch.object(simulate, 'get_tcp_port') as port:
+            result = simulate.run_prepared_reference(executable, self.args_file,
+                                                      directory=self.directory, timeout=5)
+        port.assert_not_called()
+        self.assertEqual(result['returncode'], 0)
+        self.assertFalse(result['timed_out'])
+        self.assertFalse(result['dhash_started'])
+        with h5py.File(self.directory / 'reference.h5', 'r') as handle:
+            self.assertIn('run', handle)
+        self.assertIn('reference-output', (self.directory / 'simulation.log').read_text())
+        self.assertEqual(shlex.split((self.directory / 'command.txt').read_text()),
+                         [str(executable), '--args-file', str(self.args_file)])
+        with self.assertRaises(FileExistsError):
+            simulate.run_prepared_reference(executable, self.args_file, directory=self.directory)
+
+    def test_timeout_reaps_process_group_and_stops_dhash(self):
+        from contextlib import contextmanager
+        events = []
+        @contextmanager
+        def server(command, **kwargs):
+            events.append(command)
+            try:
+                yield
+            finally:
+                events.append('server-stopped')
+        process = Mock(pid=456, returncode=-9)
+        process.wait.side_effect = [subprocess.TimeoutExpired('fake-fivp', 1), None]
+        with patch('subprocess.Popen', return_value=process) as launch, \
+                patch('os.killpg') as kill, \
+                patch.object(simulate, 'get_tcp_port', return_value=2345), \
+                patch.object(simulate, 'running_dhash_server', side_effect=server):
+            result = simulate.run_prepared_reference('fake-fivp', self.args_file,
+                        directory=self.directory, timeout=1, dhash_server='dhash')
+        self.assertEqual(events, [['dhash', '2345', str(self.directory / 'dhash.h5')], 'server-stopped'])
+        self.assertTrue(result['timed_out'])
+        kill.assert_called_once_with(456, signal.SIGKILL)
+        self.assertEqual(process.wait.call_count, 2)
+        self.assertTrue(launch.call_args.kwargs['start_new_session'])
+        self.assertIn('--dhash_host_port=2345', launch.call_args.args[0])
+
+    def test_cancelled_parallel_work_reaps_process_without_calling_it_a_timeout(self):
+        from threading import Event
+        cancellation = Event()
+        cancellation.set()
+        process = Mock(pid=457, returncode=-9)
+        with patch('subprocess.Popen', return_value=process), patch('os.killpg') as kill:
+            result = simulate.run_prepared_reference('fake-fivp', self.args_file,
+                         directory=self.directory, cancel_event=cancellation)
+        kill.assert_called_once_with(457, signal.SIGKILL)
+        process.wait.assert_called_once_with()
+        self.assertTrue(result['cancelled'])
+        self.assertFalse(result['timed_out'])
+
+    def test_reference_argument_builder_supports_plain_rtl_explicitly(self):
+        environment = {'FIVP_EXE': 'fivp-uquintus', 'vp_ini_fpath': 'vp.ini',
+                       'etiss_ini_fpath': 'etiss.ini', 'vrtl_ini_fpath': 'plugins.ini',
+                       'targetsoftware': 'app.elf', 'cro_path': 'cro',
+                       'fargs': '--boot CHECKPOINT --converge TEST_MASK'}
+        _, arguments, _ = simulate.gen_fivp_args_referencerun(
+            environment, {}, str(self.directory), checkpoints=False)
+        self.assertIn('--boot=NONE', arguments)
+        self.assertIn('--converge=NONE', arguments)
+        self.assertIn('--force_rtl', arguments)
+        self.assertNotIn('--reference', arguments)
+        self.assertNotIn('--boot=CHECKPOINT', arguments)
 
 
 if __name__ == '__main__':

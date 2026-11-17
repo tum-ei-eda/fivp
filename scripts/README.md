@@ -91,6 +91,24 @@ HDF5 file and group, including replay results. CSV/raw-trace conversion and the
 legacy Python data collectors have been removed. Regenerate old CSV-only
 datasets with the current simulator before using these tools.
 
+## External workload reference launchers
+
+`simulate.run_prepared_reference()` accepts a workload-owned response file and
+a fresh per-case working directory. It creates `reference.h5/run`, invokes FIVP
+with the existing argument parser, retains the command/log, and bounds the
+simulator process group with a wall-time limit. Passing `dhash_server` starts and
+reaps the shared Dhash service with a private `dhash.h5` database. Independent
+calls may run concurrently when every directory is distinct.
+
+This API neither generates faults nor validates workload outputs. The caller
+prepares RTL/reference configuration and checks the native HDF5 observations.
+CompaSPEc uses it for bounded parallel Embench reference generation. Existing
+campaign preparation, MPI execution and replay keep using this module's
+`run_reference`, `run_checkpoint`, `run_simulate` and `run_replay` APIs.
+`run_reference(..., checkpoints=False)` explicitly supports direct RTL references
+without requiring checkpoint-capable adapters; checkpoint generation remains
+its default.
+
 ## Timing plots and reporting
 
 The default analyzer command summarizes completion reasons without requiring
