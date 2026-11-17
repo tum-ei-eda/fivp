@@ -1,0 +1,3 @@
+# Optional plotting dependencies; install Jupyter separately for notebooks.
+-r requirements.txt
+matplotlib

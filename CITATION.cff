@@ -1,0 +1,31 @@
+cff-version: 1.2.0
+message: >-
+  If you use FIVP in your research, please cite the DATE 2025 paper
+  listed in preferred-citation.
+type: software
+title: "FIVP: Fault Injection Virtual Prototype"
+authors:
+  - name: FIVP contributors
+repository-code: https://github.com/tum-ei-eda/fivp.git
+license: Apache-2.0
+preferred-citation:
+  type: conference-paper
+  title: >-
+    Rapid Fault Injection Simulation by Hash-Based Differential Fault
+    Effect Equivalence Checks
+  authors:
+    - family-names: Geier
+      given-names: Johannes
+    - family-names: Kontopoulos
+      given-names: Leonidas
+    - family-names: Mueller-Gritschneder
+      given-names: Daniel
+    - family-names: Schlichtmann
+      given-names: Ulf
+  collection-title: "2025 Design, Automation & Test in Europe Conference (DATE)"
+  publisher:
+    name: IEEE
+  year: 2025
+  start: 1
+  end: 7
+  doi: 10.23919/DATE64628.2025.10993266

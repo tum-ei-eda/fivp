@@ -1,0 +1,27 @@
+# Copy to config.mk and set paths for your machine (no surrounding quotes).
+# config.mk is ignored by Git. Values on the make command line take precedence.
+
+# Required unless SystemC is discoverable through a CMake package search path.
+# SYSTEMC_HOME = /path/to/systemc/install
+
+# Use matching Verilator/vrtlmod installations; see docs/verilator-v5.md.
+# VERILATOR_ROOT = /path/to/verilator-5.054/install
+# VRTLMOD_ROOT = /path/to/vrtlmod/install
+
+# Optional: omit ETISS_PREFIX to build the unmodified, pinned ETISS source.
+# ETISS_PREFIX = /path/to/etiss/install
+# BOOST_ROOT = /path/to/boost/install
+# hdf5_DIR = /path/to/hdf5/install/cmake
+# CMAKE_PREFIX_PATH = /path/to/prefix1;/path/to/prefix2
+# BENDER = /path/to/bender
+
+# VP = cv32e40p
+# MODE = rtl
+# BUILD_TYPE = Release
+# BUILD_DIR = build/$(VP)-$(MODE)
+# JOBS = 2
+# PYTHON = .venv/bin/python
+
+# Extra CMake options use shell quoting, unlike the path settings above.
+# CMAKE_ARGS = -DETISS_ENABLE_SYNCTIME_EXCEPTIONS=ON
+# CTEST_ARGS = -R runtime_arguments

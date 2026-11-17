@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2023 Chair of EDA, Technical University of Munich
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+/// @file td_module.cpp
+/// @date 2023-09-02
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#include <boost/python.hpp>
+#include "V@TOP_NAME@_vrtlmodapi.hpp"
+#include "targetdictionary.hpp"
+#include <vector>
+#include <memory>
+#include <map>
+#include <boost/python/suite/indexing/vector_indexing_suite.hpp>
+#include <boost/python/suite/indexing/map_indexing_suite.hpp>
+
+// clang-format off
+#define VRTLMODAPI V@TOP_NAME@VRTLmodAPI
+#define VRTLMODAPIDIFF V@TOP_NAME@VRTLmodAPIDifferential
+// clang-format on
+
+static const VRTLMODAPI x{ "x" };
+// static VRTLMODAPI y{ "y" };
+// static VRTLMODAPIDIFF z{ x, y };
+
+using namespace std;
+
+typedef vector<string> boostList;
+typedef map<string, unsigned> boostMap;
+
+bool is_target_injectable(const std::string &name)
+{
+    if (auto target = x.get_target(name.c_str()))
+    {
+        return target->injectable_;
+    }
+    return false;
+}
+
+size_t get_id_from_name(const std::string &name)
+{
+    if (auto target = x.get_target(name.c_str()))
+    {
+        return x.target2id_.at(target);
+    }
+    return static_cast<size_t>(-1);
+}
+
+std::string get_name_from_id(size_t id)
+{
+    return x.id2target_.at(id)->get_name();
+}
+
+boostList get_targets()
+{
+    boostList targets;
+
+    for (const auto &[id, target] : x.id2target_)
+    {
+        targets.push_back(target->get_name());
+    }
+
+    return targets;
+}
+
+boostMap get_target_map()
+{
+    boostMap targets;
+
+    for (const auto &it : x.td_)
+    {
+        targets[it.second->get_name()] = it.second->bits_;
+    }
+
+    return targets;
+}
+
+BOOST_PYTHON_MODULE(td_module)
+{
+    using namespace boost::python;
+
+    def("get_id_from_name", get_id_from_name);
+
+    def("get_name_from_id", get_name_from_id);
+
+    def("is_target_injectable", is_target_injectable);
+
+    class_<boostList>("boostList").def(vector_indexing_suite<boostList>());
+
+    def("get_targets", get_targets);
+
+    class_<boostMap>("boostMap").def(map_indexing_suite<boostMap>());
+
+    def("get_target_map", get_target_map);
+}

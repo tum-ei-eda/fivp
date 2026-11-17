@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Chair of EDA, Technical University of Munich
+
+# Keep each core in an independent graph: their FPnew revisions differ.
+package:
+  name: fivp_cva6
+dependencies:
+  cva6:
+    git: https://github.com/openhwgroup/cva6.git
+    rev: a7ad3ec195bdf2930504a70e11448b6bc36d731d
+  axitlm:
+    git: https://github.com/Xilinx/libsystemctlm-soc.git
+    rev: f655e5ec6e911a7ed22308cebedd7fdb9fb7dbea

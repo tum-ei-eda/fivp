@@ -1,0 +1,7 @@
+packages:
+  cv32e40s:
+    revision: b8d1efba11d878caa0e78021b37f67d960d82af8
+    version: null
+    source:
+      Git: https://github.com/openhwgroup/cv32e40s.git
+    dependencies: []

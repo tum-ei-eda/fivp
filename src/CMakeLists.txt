@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2022 Chair of EDA, Technical University of Munich
+
+add_subdirectory(common)
+
+add_subdirectory(${VP})
+
+set(ADD_SOURCES_${VP}
+    ${ADD_SOURCES_${VP}}
+    ${CMAKE_CURRENT_SOURCE_DIR}/main.cpp
+    PARENT_SCOPE
+)
+
+set(ADD_PUBLIC_INCLUDES_${VP}
+    ${ADD_PUBLIC_INCLUDES_${VP}}
+    ${PROJECT_SOURCE_DIR}/include/${VP}
+    PARENT_SCOPE
+)
+
+set(ADD_PRIVATE_INCLUDES_${VP}
+    ${ADD_PRIVATE_INCLUDES_${VP}}
+    PARENT_SCOPE
+)
+
+set(ADD_PUBLIC_DEFINITIONS_${VP}
+    ${ADD_DEFINITIONS_${VP}}
+    -DN_FIVP_TRANSMUXER_TLM_SOCKETS=${N_FIVP_TRANSMUXER_TLM_SOCKETS}
+    -DFIVP_NAME=${FIVP_NAME}
+    -DFIVP_RTL_TOP_NAME=${TOP_NAME}
+    -DFIVP_SOC_NAME=${FIVP_SOC_NAME}
+    -DFIVP_VP_NAME=${FIVP_VP_NAME}
+    -DVRTLMODAPI=V${TOP_NAME}VRTLmodAPI
+    -DVRTLMODAPI_DIFF=V${TOP_NAME}VRTLmodAPIDifferential
+    PARENT_SCOPE
+)
+
+set(ADD_PRIVATE_DEFINITIONS_${VP}
+    ${ADD_DEFINITIONS_${VP}}
+    PARENT_SCOPE
+)
+
+set(ADD_PUBLIC_LINK_LIBRARIES_${VP}
+    ${ADD_PUBLIC_LINK_LIBRARIES_${VP}}
+    scc
+    etiss-sc
+    vpvper_pulpino
+    ${PROJECT_NAME}-common
+    PARENT_SCOPE
+)
+
+set(ADD_PRIVATE_LINK_LIBRARIES_${VP}
+    ${ADD_PRIVATE_LINK_LIBRARIES_${VP}}
+    ETISS::etiss
+    SystemC::systemc
+    PARENT_SCOPE
+)

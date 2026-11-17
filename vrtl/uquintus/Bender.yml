@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Chair of EDA, Technical University of Munich
+
+# Keep each core in an independent graph: their FPnew revisions differ.
+package:
+  name: fivp_uquintus
+dependencies:
+  uquintus:
+    git: https://github.com/JoGei/uquintus.git
+    rev: 04d73e3ac663cad86b26e82833087c7c853eed79

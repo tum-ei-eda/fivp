@@ -1,0 +1,62 @@
+diff --git a/include/etiss-sc/tlm/generic/bus.h b/include/etiss-sc/tlm/generic/bus.h
+index bfd030f..bb314e7 100644
+--- a/include/etiss-sc/tlm/generic/bus.h
++++ b/include/etiss-sc/tlm/generic/bus.h
+@@ -27,6 +27,7 @@
+ #include <string>
+ 
+ #include "systemc"
++#include "sysc/kernel/sc_simcontext.h"
+ #include "tlm_utils/simple_initiator_socket.h"
+ #include "tlm_utils/simple_target_socket.h"
+ #include "etiss-sc/utils/xreport.hpp"
+@@ -132,6 +133,21 @@ class Bus : public sc_core::sc_module
+ 
+         auto &master_sock = master_sock_i_[num_slaves_connected_];
+         auto sock_name = std::string{ "master_sock_" + std::to_string(num_slaves_connected_) };
++        // `connectSlave()` runs after the `Bus` constructor, so re-enter the
++        // bus hierarchy before creating deferred SystemC sockets.
++        struct HierarchyPushGuard
++        {
++            explicit HierarchyPushGuard(sc_core::sc_module *module) : simcontext_{ sc_core::sc_get_curr_simcontext() }
++            {
++                simcontext_->hierarchy_push(module);
++            }
++
++            ~HierarchyPushGuard() { simcontext_->hierarchy_pop(); }
++
++          private:
++            sc_core::sc_simcontext *simcontext_;
++        } hierarchy_push_guard(this);
++
+         auto typed_master_sock = std::make_unique<MasterSocket<BUSWIDTH>>(*this, num_slaves_connected_, sock_name);
+         typed_master_sock->bind(*sock);
+         master_sock = std::move(typed_master_sock);
+diff --git a/src/tlm/generic/cpu.cpp b/src/tlm/generic/cpu.cpp
+index 352d2c5..c713131 100644
+--- a/src/tlm/generic/cpu.cpp
++++ b/src/tlm/generic/cpu.cpp
+@@ -266,7 +266,7 @@ void etiss_sc::CPU::setup()
+     }
+ 
+     etiss_core_->setTimer(etiss::cfg().get<bool>("etiss.timer", false));
+-    align_cpu_to_systemc_time();
++    // align_cpu_to_systemc_time(); <-- called by fivp to block ETISS from progressing simulation time on its own.
+ }
+ 
+ void etiss_sc::CPU::setupDMI(uint64_t addr)
+diff --git a/lib/CMakeLists.txt b/lib/CMakeLists.txt
+--- a/lib/CMakeLists.txt
++++ b/lib/CMakeLists.txt
+@@ -20,7 +20,10 @@
+ ####################################################################################################
+ # FMT before SCC
+ set(FMT_INSTALL ON CACHE BOOL "Generate install/export targets for the bundled fmt build." FORCE)
+-add_subdirectory(fmt)
++# ETISS may already provide this target when built as a sibling submodule.
++if(NOT TARGET fmt::fmt AND NOT TARGET fmt::fmt-header-only)
++    add_subdirectory(fmt)
++endif()
+ set(ETISS_SC_FMT_CONFIG_DIR "${CMAKE_CURRENT_BINARY_DIR}/fmt-package")
+ file(MAKE_DIRECTORY "${ETISS_SC_FMT_CONFIG_DIR}")
+ file(WRITE "${ETISS_SC_FMT_CONFIG_DIR}/fmtConfig.cmake" [=[

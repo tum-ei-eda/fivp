@@ -1,0 +1,45 @@
+packages:
+  common_cells:
+    revision: 8377412a4594c39c618ae4099983bf1e86bf08c4
+    version: 1.16.4
+    source:
+      Git: https://github.com/pulp-platform/common_cells.git
+    dependencies:
+    - common_verification
+    - tech_cells_generic
+  common_verification:
+    revision: 0143451d43d2026310c802d9c108b6ed2954fcef
+    version: 0.1.2
+    source:
+      Git: https://github.com/pulp-platform/common_verification.git
+    dependencies: []
+  cv32e40p:
+    revision: 842bf0676f50589b84eea5fe2954eaf71b03a669
+    version: null
+    source:
+      Git: https://github.com/openhwgroup/cv32e40p.git
+    dependencies:
+    - common_cells
+    - fpnew
+    - tech_cells_generic
+  fpnew:
+    revision: 4a241d48e7e16ebd146423769828fdcd7e90de61
+    version: 0.6.1
+    source:
+      Git: https://github.com/pulp-platform/fpnew.git
+    dependencies:
+    - common_cells
+    - fpu_div_sqrt_mvp
+  fpu_div_sqrt_mvp:
+    revision: 83a601f97934ed5e06d737b9c80d98b08867c5fa
+    version: 1.0.3
+    source:
+      Git: https://github.com/pulp-platform/fpu_div_sqrt_mvp.git
+    dependencies:
+    - common_cells
+  tech_cells_generic:
+    revision: e679a06138bd54b3f852ff61ac7752c58bc4e500
+    version: 0.1.1
+    source:
+      Git: https://github.com/pulp-platform/tech_cells_generic.git
+    dependencies: []

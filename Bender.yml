@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Chair of EDA, Technical University of Munich
+
+package:
+  name: fivp
+
+# Shared runtime dependencies consumed through `bender path` by CMake.
+# Core-specific graphs live in vrtl/<core>/Bender.yml. Upstream Git
+# submodules are checked out recursively at the revisions in their parent trees.
+dependencies:
+  etiss:
+    git: https://github.com/tum-ei-eda/etiss.git
+    rev: 7e232a74be1083d8f19b0d64b6a956d02727e6e6
+  etiss-sc:
+    git: https://github.com/tum-ei-eda/etiss-sc.git
+    rev: 682b09bdd5911a4cca0d80c97545bebc933b2005
+  scc:
+    git: https://github.com/VP-Vibes/SystemC-Components.git
+    rev: 8cb7896af4c00db2b50494bb8ead240b271906a6
+  vpvper:
+    git: https://github.com/VP-Vibes/VPV-Peripherals.git
+    rev: 943ce229afb8dea5ff10e7070626d99a0d4361f4

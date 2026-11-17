@@ -1,0 +1,431 @@
+FIVP optional native SACC, using the CompaSPEc RV32IM third-source route.
+Combined against Uquintus 04d73e3ac663cad86b26e82833087c7c853eed79.
+Original CompaSPEc study base: 85d26c3df11b8dc89f221a8d3990355d21860452.
+The following patches apply in order without adaptation; this patch records
+their combined final diff against the FIVP pin. Original patch SHA-256:
+  0001-native-sacc.patch: 0e24b43fcb6c3b4977fd0d26d55a9507033363c7944d892781a7f07beefe05a8
+  0002-native-sacc-third-source.patch: 880995543fece5f8a803db4b23525c710f5fa3d5f5674cfd9053fdb62cf04bda
+
+diff --git a/docs/uqu_native_sacc.md b/docs/uqu_native_sacc.md
+new file mode 100644
+index 0000000..c374ee9
+--- /dev/null
++++ b/docs/uqu_native_sacc.md
+@@ -0,0 +1,74 @@
++# Experimental native selective accumulate
++
++`uqu_core` parameter `ISA_XSACC=1` enables one native RV32 instruction from
++the XPred prototype. It defaults to zero. Set `XIF=0` for the native-only
++comparison; this parameter does not implicitly change XIF configuration.
++The experiment wrapper overrides `ISA_XSACC` directly; the upstream shared
++configuration presets are unchanged.
++
++```
++nz.sacc.i rd, rs1, imm_nonzero, imm_zero
++rd <- old(rd) + sext(rs1 != 0 ? imm_nonzero : imm_zero) (modulo 2^32)
++```
++
++Each immediate is signed six-bit, ranging from -32 to 31. The 32-bit
++encoding is compatible with the existing XPred instruction:
++
++| Bits | Value |
++| --- | --- |
++| 31:26 | `imm_zero[5:0]` |
++| 25:20 | `imm_nonzero[5:0]` |
++| 19:15 | `rs1` |
++| 14:12 | `000` |
++| 11:7 | `rd` |
++| 6:0 | custom-1, `0101011` |
++
++`ez.sacc.i` is the assembler alias that swaps the two immediate operands.
++It does not have a separate instruction encoding. No other XPred operation
++is implemented natively. Other funct3 values under custom-1 are illegal
++when XIF is disabled, as is this instruction when both XSACC and XIF are
++disabled. No standard `misa` letter identifies this custom extension.
++
++Decode maps `rs1` to the first ordinary register-file/hazard source slot
++and old `rd` to the second. Both operands use the existing native readiness,
++forwarding, retention and stall logic. No third read port is required.
++With RV32E, only actual `rs1` and `rd` fields are checked against x0..x15;
++the immediate fields do not name registers. An x0 source supplies zero,
++an x0 destination discards the result, and `rd=rs1` reads the same old value
++for both roles.
++
++EX computes the zero test from the resolved condition, selects and
++sign-extends the immediate, then uses the existing integer ADD datapath
++with old `rd` as the other operand. The normal ALU result channel handles
++backpressure, flush cancellation and forwarding. There is no separate
++coprocessor pipeline or extra execution stage. This does not establish
++clock frequency or physical overhead: the new selection muxes and zero
++test require synthesis/timing comparison using matched configurations.
++
++When `ISA_XSACC=0`, the added operand/result selection is constant-disabled
++and the extension operation is rejected by both decode and EX control
++validation. Existing instruction encodings and parameter defaults are
++unchanged.
++
++## Optional third-source route
++
++The overlay experiment adds `MUA_SACC_THIRD_SOURCE`, default zero. At zero,
++the two-source mapping above is unchanged. At one, SACC reads its condition
++through source slot 0 and old `rd` through slot 2, with source-use mask `101`.
++The ordinary slot-1 register address remains independent of SACC; the third
++address selects `rd` for SACC or the normal instruction bits 31:27 for FP
++fused operations. EX takes old `rd` from its resolved `c_i` operand. The
++unused B operand selector is zero for SACC in this mode.
++
++`ISA_XSACC=1` and `MUA_SACC_THIRD_SOURCE=1` enable the third GPR read and
++hazard route even without M, Zfinx or XIF. An RV32IM configuration using
++`MUA_MUL=UQU_MUL_DADDA_MAC` already enables that infrastructure. This does
++not imply a physically free source: source selection, forwarding and
++switching overhead must be measured in matched configurations.
++
++SACC remains an ALU operation and requires old `rd` at EX. The late-C
++admission used by the multiply-accumulate experiment does not apply.
++RV32E validation uses the selected register addresses, so immediate sign
++bits never stand in for source-register high bits. The mode parameter must
++be zero or one. When XSACC is disabled, selecting the third-source mode
++alone neither enables SACC nor adds its third-source infrastructure.
+diff --git a/src/uquintus/uqu_core.v b/src/uquintus/uqu_core.v
+index 9bb036f..94c5a6c 100644
+--- a/src/uquintus/uqu_core.v
++++ b/src/uquintus/uqu_core.v
+@@ -9,6 +9,8 @@ module uqu_core #(
+     parameter [31:0] HART_ID = 32'd0,
+     parameter ISA_E = 0,
+     parameter ISA_M = 0,
++    parameter ISA_XSACC = 0,
++    parameter MUA_SACC_THIRD_SOURCE = 0,
+     parameter ISA_C = 0,
+     parameter ISA_ZFINX = 0,
+     parameter ISA_F = 0,
+@@ -319,6 +321,7 @@ module uqu_core #(
+         .imem_rvalid_i(imem_rvalid_i), .imem_rdata_i(imem_rdata_i), .imem_err_i(imem_err_i)
+     );
+     uqu_gpregfile #(
++        .ISA_XSACC(ISA_XSACC), .MUA_SACC_THIRD_SOURCE(MUA_SACC_THIRD_SOURCE),
+         .ISA_E(ISA_E), .ISA_M(ISA_M), .MUA_MUL(MUA_MUL), .ISA_ZFINX(ISA_ZFINX), .XIF(XIF), .XIF_NUM_RS(XIF_NUM_RS),
+         .XIF_DUALWRITE(XIF_DUALWRITE), .MUA_REGFILE_IMPL(MUA_REGFILE_IMPL)
+     ) u_gpr (
+@@ -327,6 +330,7 @@ module uqu_core #(
+         .we0_i(wb_we0), .waddr0_i(wb_waddr0), .wdata0_i(wb_wdata0), .we1_i(wb_we1), .waddr1_i(wb_waddr1), .wdata1_i(wb_wdata1)
+     );
+     uqu_hazard #(
++        .ISA_XSACC(ISA_XSACC), .MUA_SACC_THIRD_SOURCE(MUA_SACC_THIRD_SOURCE),
+         .ISA_E(ISA_E), .ISA_M(ISA_M), .MUA_MUL(MUA_MUL), .ISA_ZFINX(ISA_ZFINX), .XIF(XIF), .XIF_NUM_RS(XIF_NUM_RS), .XIF_DUALWRITE(XIF_DUALWRITE),
+         .MUA_FORWARDING(MUA_FORWARDING), .MUA_FORWARD_EX_TO_DE(MUA_FORWARD_EX_TO_DE),
+         .MUA_FORWARD_MEM_TO_DE(MUA_FORWARD_MEM_TO_DE), .MUA_FORWARD_MEM_TO_EX(MUA_FORWARD_MEM_TO_EX),
+@@ -355,6 +359,8 @@ module uqu_core #(
+         .wb_result_available_i(wb_forwardable), .wb_result_forwardable_i(wb_forwardable), .wb_result_i(wb_forward_data), .wb_advance_i(wb_fire)
+     );
+     uqu_stage_de #(
++        .ISA_XSACC(ISA_XSACC),
++        .MUA_SACC_THIRD_SOURCE(MUA_SACC_THIRD_SOURCE),
+         .ISA_E(ISA_E), .ISA_M(ISA_M), .MUA_MUL(MUA_MUL), .ISA_C(ISA_C), .ISA_ZFINX(ISA_ZFINX), .ISA_ZIFENCEI(ISA_ZIFENCEI),
+         .ISA_F(ISA_F), .ISA_A(ISA_A), .ISA_UMODE(ISA_UMODE), .MUA_C_IMPL(MUA_C_IMPL), .MUA_C_DECOMPRESS_STAGE(MUA_C_DECOMPRESS_STAGE),
+         .XIF(XIF), .XIF_NUM_RS(XIF_NUM_RS), .XIF_DUALWRITE(XIF_DUALWRITE), .DEBUG(DEBUG)
+@@ -382,6 +388,8 @@ module uqu_core #(
+         .xif_register_id_o(xif_register_id_o), .xif_register_rs_o(xif_register_rs_o), .xif_register_rs_valid_o(xif_register_rs_valid_o)
+     );
+     uqu_stage_ex #(
++        .ISA_XSACC(ISA_XSACC),
++        .MUA_SACC_THIRD_SOURCE(MUA_SACC_THIRD_SOURCE),
+         .MUA_FPU_PIPE_REGS_FMA(MUA_FPU_PIPE_REGS_FMA),
+         .MUA_FPU_PIPE_REGS_DIVSQRT(MUA_FPU_PIPE_REGS_DIVSQRT),
+         .MUA_FPU_PIPE_REGS_NONCOMP(MUA_FPU_PIPE_REGS_NONCOMP),
+diff --git a/src/uquintus/uqu_ctrl.vh b/src/uquintus/uqu_ctrl.vh
+index 5711013..a79a29f 100644
+--- a/src/uquintus/uqu_ctrl.vh
++++ b/src/uquintus/uqu_ctrl.vh
+@@ -12,6 +12,7 @@
+ `define UQU_RS_NONE        3'b000
+ `define UQU_RS1            3'b001
+ `define UQU_RS1_RS2        3'b011
++`define UQU_RS1_RS3        3'b101
+ `define UQU_RS1_RS2_RS3    3'b111
+ 
+ `define UQU_A_RS1  2'd0
+@@ -54,6 +55,10 @@
+ `define UQU_ALU_SUB  {1'b1, `UQU_FUNCT3_ADD_SUB}
+ `define UQU_ALU_SRA  {1'b1, `UQU_FUNCT3_SRL_SRA}
+ 
++// Five-bit EX operation. EX lowers SACC to the ordinary four-bit ADD unit
++// after selecting a signed immediate; no extra arithmetic unit is needed.
++`define UQU_ALU_SACC_I 5'd16
++
+ // Experimental execution control only; no architectural MAC encoding is assigned.
+ `define UQU_MDU_MAC 5'd8
+ 
+diff --git a/src/uquintus/uqu_decoder.v b/src/uquintus/uqu_decoder.v
+index c1f3e86..e4ff9f6 100644
+--- a/src/uquintus/uqu_decoder.v
++++ b/src/uquintus/uqu_decoder.v
+@@ -7,6 +7,8 @@
+ module uqu_decoder #(
+     parameter ISA_E = 0,
+     parameter ISA_M = 0,
++    parameter ISA_XSACC = 0,
++    parameter MUA_SACC_THIRD_SOURCE = 0,
+     parameter ISA_ZFINX = 0,
+     parameter ISA_ZIFENCEI = 0,
+     parameter ISA_F = 0,
+@@ -54,6 +56,8 @@ module uqu_decoder #(
+     wire rounding_valid = (funct3 <= `UQU_RM_RMM) || (funct3 == `UQU_RM_DYN);
+     reg native_match;
+     reg [2:0] rs_used;
++    reg [4:0] rs2_address;
++    reg [4:0] rs3_address;
+     reg rd_we;
+     reg [31:0] immediate;
+     reg [1:0] fu;
+@@ -74,6 +78,8 @@ module uqu_decoder #(
+     always @* begin
+         native_match = 1'b0;
+         rs_used = `UQU_RS_NONE;
++        rs2_address = instr_i[24:20];
++        rs3_address = instr_i[31:27];
+         rd_we = 1'b0;
+         immediate = 32'd0;
+         fu = `UQU_FU_PASS;
+@@ -91,6 +97,29 @@ module uqu_decoder #(
+         serialize = 1'b0;
+         rm = `UQU_RM_RNE;
+         case (instr_i[6:0])
++            `UQU_OPCODE_XSACC: begin
++                // nz.sacc.i rd, rs1, imm_nonzero, imm_zero:
++                // rd <- old(rd) + sext(rs1 != 0 ? instr[25:20] : instr[31:26]).
++                // Both signed six-bit immediates use every encoding. Other
++                // XPred funct3 values remain unknown to the native decoder.
++                if ((ISA_XSACC == 1) && (funct3 == `UQU_FUNCT3_SACC_I)) begin
++                    native_match = 1'b1;
++                    if (MUA_SACC_THIRD_SOURCE == 1) begin
++                        // Reuse the third source route for old rd. Keep the
++                        // ordinary rs2 address path independent of SACC.
++                        rs_used = `UQU_RS1_RS3;
++                        rs3_address = instr_i[11:7];
++                    end else begin
++                        rs_used = `UQU_RS1_RS2;
++                        rs2_address = instr_i[11:7];
++                    end
++                    rd_we = 1'b1;
++                    fu = `UQU_FU_ALU;
++                    operation = `UQU_ALU_SACC_I;
++                    a_select = `UQU_A_RS1;
++                    b_select = (MUA_SACC_THIRD_SOURCE == 1) ? `UQU_B_ZERO : `UQU_B_RS2;
++                end
++            end
+             `UQU_OPCODE_LUI, `UQU_OPCODE_AUIPC: begin // LUI / AUIPC
+                 native_match = 1'b1;
+                 rd_we = 1'b1;
+@@ -309,13 +338,13 @@ module uqu_decoder #(
+     // fields, shift amounts and conversion selectors are not GPR addresses.
+     assign native_o = native_match;
+     assign illegal_reg_o = native_match && (ISA_E == 1) &&
+-        ((rs_used[0] && instr_i[19]) || (rs_used[1] && instr_i[24]) ||
+-         (rs_used[2] && instr_i[31]) || (rd_we && instr_i[11]));
++        ((rs_used[0] && instr_i[19]) || (rs_used[1] && rs2_address[4]) ||
++         (rs_used[2] && rs3_address[4]) || (rd_we && instr_i[11]));
+     assign illegal_o = !native_match || illegal_reg_o;
+     assign rs_used_o = illegal_o ? `UQU_RS_NONE : rs_used;
+     assign rs1_o = !illegal_o && rs_used[0] ? instr_i[19:15] : 5'd0;
+-    assign rs2_o = !illegal_o && rs_used[1] ? instr_i[24:20] : 5'd0;
+-    assign rs3_o = !illegal_o && rs_used[2] ? instr_i[31:27] : 5'd0;
++    assign rs2_o = !illegal_o && rs_used[1] ? rs2_address : 5'd0;
++    assign rs3_o = !illegal_o && rs_used[2] ? rs3_address : 5'd0;
+     assign rd_we_o = !illegal_o && rd_we;
+     assign rd_o = rd_we_o ? instr_i[11:7] : 5'd0;
+     assign imm_o = illegal_o ? 32'd0 : immediate;
+@@ -339,6 +368,8 @@ module uqu_decoder #(
+ 
+     generate
+         if (((ISA_E != 0) && (ISA_E != 1)) || ((ISA_M != 0) && (ISA_M != 1)) ||
++            ((ISA_XSACC != 0) && (ISA_XSACC != 1)) ||
++            ((MUA_SACC_THIRD_SOURCE != 0) && (MUA_SACC_THIRD_SOURCE != 1)) ||
+             ((ISA_ZFINX != 0) && (ISA_ZFINX != 1)) ||
+             ((ISA_ZIFENCEI != 0) && (ISA_ZIFENCEI != 1)) ||
+             ((DEBUG != 0) && (DEBUG != 1)) || (ISA_F != 0) || (ISA_A != 0)) begin : GEN_UNSUPPORTED
+diff --git a/src/uquintus/uqu_decoder_select.v b/src/uquintus/uqu_decoder_select.v
+index 2692bc7..cffc95f 100644
+--- a/src/uquintus/uqu_decoder_select.v
++++ b/src/uquintus/uqu_decoder_select.v
+@@ -6,6 +6,8 @@
+ module uqu_decoder_select #(
+     parameter ISA_E = 0,
+     parameter ISA_M = 0,
++    parameter ISA_XSACC = 0,
++    parameter MUA_SACC_THIRD_SOURCE = 0,
+     parameter ISA_ZFINX = 0,
+     parameter ISA_ZIFENCEI = 0,
+     parameter ISA_F = 0,
+@@ -78,7 +80,8 @@ module uqu_decoder_select #(
+     wire n_csr_imm;
+     wire [2:0] n_rm;
+     uqu_decoder #(
+-        .ISA_E(ISA_E), .ISA_M(ISA_M), .ISA_ZFINX(ISA_ZFINX),
++        .MUA_SACC_THIRD_SOURCE(MUA_SACC_THIRD_SOURCE),
++        .ISA_E(ISA_E), .ISA_M(ISA_M), .ISA_XSACC(ISA_XSACC), .ISA_ZFINX(ISA_ZFINX),
+         .ISA_ZIFENCEI(ISA_ZIFENCEI), .ISA_F(ISA_F), .ISA_A(ISA_A), .DEBUG(DEBUG)
+     ) u_decoder (
+         .instr_i(native_instr),
+diff --git a/src/uquintus/uqu_gpregfile.v b/src/uquintus/uqu_gpregfile.v
+index fc63d54..e3070d8 100644
+--- a/src/uquintus/uqu_gpregfile.v
++++ b/src/uquintus/uqu_gpregfile.v
+@@ -6,6 +6,8 @@
+ module uqu_gpregfile #(
+     parameter ISA_E = 0,
+     parameter ISA_M = 0,
++    parameter ISA_XSACC = 0,
++    parameter MUA_SACC_THIRD_SOURCE = 0,
+     parameter MUA_MUL = `UQU_MUL_DADDA_MAC,
+     parameter ISA_ZFINX = 0,
+     parameter XIF = 0,
+@@ -32,7 +34,9 @@ module uqu_gpregfile #(
+ );
+     localparam NUM_REGS = (ISA_E == 1) ? 16 : 32;
+     localparam REG_ADDR_WIDTH = (ISA_E == 1) ? 4 : 5;
+-    localparam READ_THIRD = ((ISA_M == 1) && (MUA_MUL == `UQU_MUL_DADDA_MAC)) || (ISA_ZFINX == 1) || ((XIF == 1) && (XIF_NUM_RS == 3));
++    localparam READ_THIRD = ((ISA_M == 1) && (MUA_MUL == `UQU_MUL_DADDA_MAC)) ||
++        (ISA_ZFINX == 1) || ((XIF == 1) && (XIF_NUM_RS == 3)) ||
++        ((ISA_XSACC == 1) && (MUA_SACC_THIRD_SOURCE == 1));
+     localparam WRITE_SECOND = (XIF == 1) && (XIF_DUALWRITE == 1);
+ 
+     // x0 has no storage. Keep architectural addresses five bits wide in E
+@@ -150,6 +154,8 @@ module uqu_gpregfile #(
+         end
+ 
+         if (((ISA_E != 0) && (ISA_E != 1)) ||
++            ((ISA_XSACC != 0) && (ISA_XSACC != 1)) ||
++            ((MUA_SACC_THIRD_SOURCE != 0) && (MUA_SACC_THIRD_SOURCE != 1)) ||
+             ((ISA_ZFINX != 0) && (ISA_ZFINX != 1)) ||
+             ((XIF != 0) && (XIF != 1)) ||
+             ((XIF_DUALWRITE != 0) && (XIF_DUALWRITE != 1)) ||
+diff --git a/src/uquintus/uqu_hazard.v b/src/uquintus/uqu_hazard.v
+index dd8059b..fb97fbc 100644
+--- a/src/uquintus/uqu_hazard.v
++++ b/src/uquintus/uqu_hazard.v
+@@ -6,6 +6,8 @@
+ module uqu_hazard #(
+     parameter ISA_E = 0,
+     parameter ISA_M = 0,
++    parameter ISA_XSACC = 0,
++    parameter MUA_SACC_THIRD_SOURCE = 0,
+     parameter MUA_MUL = `UQU_MUL_DADDA_MAC,
+     parameter ISA_ZFINX = 0,
+     parameter XIF = 0,
+@@ -85,7 +87,9 @@ module uqu_hazard #(
+     input  wire [31:0] wb_result_i,
+     input  wire        wb_advance_i
+ );
+-    localparam THIRD_SOURCE = ((ISA_M == 1) && (MUA_MUL == `UQU_MUL_DADDA_MAC)) || (ISA_ZFINX == 1) || ((XIF == 1) && (XIF_NUM_RS == 3));
++    localparam THIRD_SOURCE = ((ISA_M == 1) && (MUA_MUL == `UQU_MUL_DADDA_MAC)) ||
++        (ISA_ZFINX == 1) || ((XIF == 1) && (XIF_NUM_RS == 3)) ||
++        ((ISA_XSACC == 1) && (MUA_SACC_THIRD_SOURCE == 1));
+     localparam SECOND_DESTINATION = (XIF == 1) && (XIF_DUALWRITE == 1);
+ 
+     wire [4:0] de_addr [0:2];
+@@ -287,6 +291,8 @@ module uqu_hazard #(
+         end
+ 
+         if (((ISA_E != 0) && (ISA_E != 1)) ||
++            ((ISA_XSACC != 0) && (ISA_XSACC != 1)) ||
++            ((MUA_SACC_THIRD_SOURCE != 0) && (MUA_SACC_THIRD_SOURCE != 1)) ||
+             ((ISA_ZFINX != 0) && (ISA_ZFINX != 1)) ||
+             ((XIF != 0) && (XIF != 1)) ||
+             ((XIF_NUM_RS != 2) && (XIF_NUM_RS != 3)) ||
+diff --git a/src/uquintus/uqu_isa.vh b/src/uquintus/uqu_isa.vh
+index b4acac6..1594a1a 100644
+--- a/src/uquintus/uqu_isa.vh
++++ b/src/uquintus/uqu_isa.vh
+@@ -20,6 +20,11 @@
+ `define UQU_OPCODE_JAL      7'h6f
+ `define UQU_OPCODE_SYSTEM   7'h73
+ 
++// Experimental native subset of XPred. Only nz.sacc.i has a hardware encoding;
++// ez.sacc.i swaps the two immediates in the assembler.
++`define UQU_OPCODE_XSACC    7'h2b
++`define UQU_FUNCT3_SACC_I   3'b000
++
+ // Integer funct3/funct7 fields (shared by register and immediate forms).
+ `define UQU_FUNCT3_ADD_SUB 3'b000
+ `define UQU_FUNCT3_SLL     3'b001
+diff --git a/src/uquintus/uqu_stage_de.v b/src/uquintus/uqu_stage_de.v
+index e185c41..088b343 100644
+--- a/src/uquintus/uqu_stage_de.v
++++ b/src/uquintus/uqu_stage_de.v
+@@ -7,6 +7,8 @@
+ module uqu_stage_de #(
+     parameter ISA_E = 0,
+     parameter ISA_M = 0,
++    parameter ISA_XSACC = 0,
++    parameter MUA_SACC_THIRD_SOURCE = 0,
+     parameter MUA_MUL = `UQU_MUL_DADDA_MAC,
+     parameter ISA_C = 0,
+     parameter MUA_C_IMPL = `UQU_C_IMPL_DECOMPRESS,
+@@ -240,8 +242,9 @@ module uqu_stage_de #(
+                            (instr_i[19:15] == 5'd0);
+ 
+     uqu_decoder_select #(
++        .MUA_SACC_THIRD_SOURCE(MUA_SACC_THIRD_SOURCE),
+         .ISA_C(ISA_C), .MUA_C_IMPL(MUA_C_IMPL), .MUA_C_DECOMPRESS_STAGE(MUA_C_DECOMPRESS_STAGE),
+-        .ISA_E(ISA_E), .ISA_M(ISA_M), .ISA_ZFINX(ISA_ZFINX),
++        .ISA_E(ISA_E), .ISA_M(ISA_M), .ISA_XSACC(ISA_XSACC), .ISA_ZFINX(ISA_ZFINX),
+         .ISA_ZIFENCEI(ISA_ZIFENCEI), .ISA_F(ISA_F), .ISA_A(ISA_A), .DEBUG(DEBUG)
+     ) u_decoder_select (
+         .instr_i(instr_i), .original_instr_i(original_instr_i), .compressed_i(compressed_i),
+diff --git a/src/uquintus/uqu_stage_ex.v b/src/uquintus/uqu_stage_ex.v
+index f19af8d..e8a09e9 100644
+--- a/src/uquintus/uqu_stage_ex.v
++++ b/src/uquintus/uqu_stage_ex.v
+@@ -6,6 +6,8 @@
+ // including instruction validity, payload, identity, and downstream capacity.
+ module uqu_stage_ex #(
+     parameter ISA_M = 0,
++    parameter ISA_XSACC = 0,
++    parameter MUA_SACC_THIRD_SOURCE = 0,
+     parameter ISA_ZFINX = 0,
+     parameter MUA_MUL = `UQU_MUL_DADDA_MAC,
+     parameter MUA_DIV = `UQU_DIV_ITERATIVE,
+@@ -72,8 +74,18 @@ module uqu_stage_ex #(
+         muldiv_selected && ((op_i[4:2] == 3'b000) || mac_selected);
+     wire fpu_selected = (fu_i == FU_FPU);
+     wire pass_selected = (fu_i == FU_PASS);
+-    wire alu_op_valid = !op_i[4] && ((!op_i[3]) ||
+-                        (op_i[3:0] == `UQU_ALU_SUB) || (op_i[3:0] == `UQU_ALU_SRA));
++    wire sacc_selected = (ISA_XSACC == 1) && (op_i == `UQU_ALU_SACC_I);
++    wire alu_op_valid = sacc_selected || (!op_i[4] && ((!op_i[3]) ||
++                        (op_i[3:0] == `UQU_ALU_SUB) || (op_i[3:0] == `UQU_ALU_SRA)));
++    // The decoder maps the condition to source 0 and old rd to source 1 or 2.
++    // Both arrive through ordinary native operand readiness/forwarding. Read
++    // old rd even when it aliases rs1; x0 remains the architectural zero.
++    // The instruction is always 32 bits, so instr_i carries both immediates.
++    wire [5:0] sacc_immediate = (a_i != 32'd0) ? instr_i[25:20] : instr_i[31:26];
++    wire [31:0] sacc_old_rd = (MUA_SACC_THIRD_SOURCE == 1) ? c_i : b_i;
++    wire [31:0] alu_a = sacc_selected ? sacc_old_rd : a_i;
++    wire [31:0] alu_b = sacc_selected ? {{26{sacc_immediate[5]}}, sacc_immediate} : b_i;
++    wire [3:0] alu_op = sacc_selected ? `UQU_ALU_ADD : op_i[3:0];
+     wire illegal_control = (alu_selected && !alu_op_valid) ||
+         (muldiv_selected && ((ISA_M == 0) || ((op_i[4:3] != 2'b00) && !mac_selected))) ||
+         (fpu_selected && ((ISA_ZFINX == 0) || ((op_i > `UQU_FPU_FCVT_S_WU) ||
+@@ -160,7 +172,7 @@ module uqu_stage_ex #(
+     uqu_alu u_alu (
+         .clk_i(clk_i), .rst_ni(rst_ni), .flush_i(flush_i),
+         .req_valid_i(request_valid && alu_selected), .req_ready_o(alu_req_ready),
+-        .req_op_i(op_i[3:0]), .req_a_i(a_i), .req_b_i(b_i),
++        .req_op_i(alu_op), .req_a_i(alu_a), .req_b_i(alu_b),
+         .res_valid_o(alu_res_valid), .res_ready_i(result_ready && alu_selected),
+         .res_data_o(alu_result), .arith_use_o(alu_arith_use),
+         .arith_a_o(alu_arith_a), .arith_b_o(alu_arith_b), .arith_sub_o(alu_arith_sub),
+@@ -207,6 +219,12 @@ module uqu_stage_ex #(
+         .carry_i(muldiv_selected ? muldiv_arith_carry_in : alu_arith_carry_in),
+         .result_o(arith_result), .carry_o(arith_carry_out), .borrow_o()
+     );
++    generate
++        if (((ISA_XSACC != 0) && (ISA_XSACC != 1)) ||
++            ((MUA_SACC_THIRD_SOURCE != 0) && (MUA_SACC_THIRD_SOURCE != 1))) begin : gen_invalid_xsacc
++            uqu_stage_ex_invalid_xsacc invalid_configuration ();
++        end
++    endgenerate
+ endmodule
+ 
+ `default_nettype wire

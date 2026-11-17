@@ -1,0 +1,27 @@
+**build**
+.settings/*
+.settings/
+.project
+.cproject
+docs/vrtlmod.pdf
+docs/html/*
+docs/html/
+docs/latex/*
+docs/latex/
+.vscode
+*.csv
+*.bin
+*.elf
+*.log
+**__pycache__**
+**/.ipynb_checkpoints/
+.venv/*
+.venv/
+.bender/
+Bender.local
+/config.mk
+# Preserve but do not use checkouts left by the submodule-based build.
+/lib/etiss/
+/lib/etiss-sc/
+/lib/scc/
+/lib/vpvper/

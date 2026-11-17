@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Chair of EDA, Technical University of Munich
+
+# Compiler-only adapter; dependency revisions belong to the adjacent Bender.yml.
+package:
+  name: fivp_cv32e40p_sources
+sources:
+  - files: []
+    external_flists:
+      - "@RTL_DIR@/cv32e40p_manifest.flist"
+  - "@RTL_DIR@/example_tb/core/cv32e40p_fp_wrapper.sv"

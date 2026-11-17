@@ -1,0 +1,13 @@
+packages:
+  axitlm:
+    revision: f655e5ec6e911a7ed22308cebedd7fdb9fb7dbea
+    version: null
+    source:
+      Git: https://github.com/Xilinx/libsystemctlm-soc.git
+    dependencies: []
+  cva6:
+    revision: a7ad3ec195bdf2930504a70e11448b6bc36d731d
+    version: null
+    source:
+      Git: https://github.com/openhwgroup/cva6.git
+    dependencies: []

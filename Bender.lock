@@ -1,0 +1,25 @@
+packages:
+  etiss:
+    revision: 7e232a74be1083d8f19b0d64b6a956d02727e6e6
+    version: null
+    source:
+      Git: https://github.com/tum-ei-eda/etiss.git
+    dependencies: []
+  etiss-sc:
+    revision: 682b09bdd5911a4cca0d80c97545bebc933b2005
+    version: null
+    source:
+      Git: https://github.com/tum-ei-eda/etiss-sc.git
+    dependencies: []
+  scc:
+    revision: 8cb7896af4c00db2b50494bb8ead240b271906a6
+    version: null
+    source:
+      Git: https://github.com/VP-Vibes/SystemC-Components.git
+    dependencies: []
+  vpvper:
+    revision: 943ce229afb8dea5ff10e7070626d99a0d4361f4
+    version: null
+    source:
+      Git: https://github.com/VP-Vibes/VPV-Peripherals.git
+    dependencies: []

@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2023 Chair of EDA, Technical University of Munich
+
+////////////////////////////////////////////////////////////////////////////////////////////////////
+/// @file soc.hpp
+/// @date 2023-03-30
+////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#ifndef __COMMON_VP_SOC_HPP__
+#define __COMMON_VP_SOC_HPP__
+
+#include "etiss-sc/tlm/base/soc.h"
+#include "etiss-sc/tlm/generic/cpu.h"
+#include "etiss-sc/utils/config.h"
+
+#include "plugin/tlmtrace.hpp"
+
+#include "multilevel/cpu_mux_behavior.hpp"
+
+namespace fivp
+{
+// forwards
+class FIVPCore;
+
+#define UP_PORT_PORT_CONNECT(SRC_UNIQUEPTR_PORT, TARGET_PORT) \
+    if (SRC_UNIQUEPTR_PORT)                                   \
+    (SRC_UNIQUEPTR_PORT)(TARGET_PORT)
+
+class SoC : public etiss_sc::SoC
+{
+  protected:
+    fivp::FIVPCore const &fivpcore_;
+
+    int connect_cpu(std::unique_ptr<etiss_sc::CPUBase> cpu, std::string const &bus_name,
+                    vrtlfi::plugin::TlmTrace<2> *tlmtrace);
+
+    fivp::CpuMuxParams cpu_mux_params_;
+    std::unique_ptr<CpuMultiplexerBehavior> cpu_multiplexer_;
+
+  public:
+    sc_in<bool> clk_i_{ "clock_in" };
+
+    //    SoC(std::string const &name, etiss_sc::SoCParams &&soc_params,
+    //        fivp::CpuMuxParams&& cpu_mux_params,
+    //        //std::unique_ptr<CpuMultiplexerBehavior> cpu_multiplexer,
+    //        std::shared_ptr<fivp::FIVPCore> fivpcore);
+    SoC(const sc_core::sc_module_name, etiss_sc::SoCParams &&soc_params, fivp::CpuMuxParams &&cpu_mux_params,
+        // std::unique_ptr<CpuMultiplexerBehavior> cpu_multiplexer,
+        fivp::FIVPCore const &fivpcore);
+
+    void addBootROM(etiss_sc::MemParams &&params, std::string const &bus_name);
+
+    template <class bus_derived_t>
+    void addBus(std::string name, etiss_sc::BusParams &&bus_params);
+
+    void addCPU(std::string const &cpu_name, std::unique_ptr<etiss_sc::CPUBase> cpu)
+    {
+        if (cpus_.find(cpu_name) != cpus_.end())
+        {
+            XREPORT_FATAL("Adding new CPU to fivp::SoC failed. Named entry already exists. `fivp::SoC::addCPU()`");
+        }
+        cpus_[cpu_name] = std::move(cpu);
+    }
+    //    template <class cpu_derived_t>
+    //    cpu_derived_t const *add_cpu(std::string const &bus_name, etiss_sc::CPUParams &&cpu_params,
+    //                                 vrtlfi::plugin::TlmTrace<2> *tlmtrace);
+
+    // virtual void setup(vrtlfi::plugin::TlmTrace<2> *tlmtrace, RTLTrace *rtltrace_faulty, RTLTrace *rtltrace_ref) = 0;
+
+    virtual void final(void)
+    {
+        for (auto &[name, cpu] : etiss_sc::SoC::cpus_)
+        {
+            cpu->final();
+        }
+    };
+
+  public:
+    virtual ~SoC(void) = default;
+};
+
+// Template implementations
+
+template <class bus_derived_t>
+void SoC::addBus(std::string name, etiss_sc::BusParams &&bus_params)
+{
+    auto bus = std::make_unique<bus_derived_t>(name.c_str(), std::move(bus_params));
+    buses_.insert(std::make_pair(name, std::move(bus)));
+}
+
+} // namespace fivp
+
+class FISoCParams final
+{
+  public:
+    etiss_sc::CPUParams cpu_etiss_params_{};
+    etiss_sc::CPUParams cpu_vrtl_params_{};
+    etiss_sc::CPUParams cpu_vrtl_reference_params_{};
+
+    bool rom_enabled_{ false };
+    etiss_sc::MemParams rom_params_{};
+    etiss_sc::MemParams dram_params_{};
+
+    scc::tlm_target_bfs_params uart_params_{};
+    // etiss_sc::PerParams gpio_params_{};
+    // etiss_sc::PerParams spi_master_params_{};
+    scc::tlm_target_bfs_params timer_params_{};
+    // etiss_sc::PerParams event_unit_params_{};
+    // etiss_sc::PerParams i2c_params_{};
+    // etiss_sc::PerParams fll_control_params_{};
+    // etiss_sc::PerParams soc_control_params_{};
+    // etiss_sc::PerParams debug_port_params_{};
+    // etiss_sc::PerParams spi_slave_params_{};
+    scc::tlm_target_bfs_params clint_params_{};
+    scc::tlm_target_bfs_params plic_params_{};
+};
+
+template <typename transmuxer_t, typename rtl_trace_t, size_t N_TRANSMUXER_TLM_SOCKETS>
+class FISoC final : public fivp::SoC
+{
+    static constexpr const char *N_CPU_BUS{ "cpu_bus" };
+    static constexpr const char *N_PERIPHERAL_BUS{ "per_bus" };
+    static constexpr const char *ID_SOC{ PP_TO_STR(FIVP_SOC_NAME) };
+
+  public:
+    FISoC(const sc_module_name name, FISoCParams &&fi_soc_params, etiss_sc::SoCParams &&soc_params,
+          fivp::CpuMuxParams &&cpu_mux_params, fivp::FIVPCore const &fivpcore);
+
+    void setup(vrtlfi::plugin::TlmTrace<N_TRANSMUXER_TLM_SOCKETS> *tlmtrace, rtl_trace_t *rtltrace_faulty,
+               rtl_trace_t *rtltrace_ref);
+    void setup(void) override; // override etiss_sc::SoC::setup(void)
+
+    sc_vector<sc_signal<bool>> cpu_irq_srcs_{ "cpu_irq_srcs_", 12 }; ///< IRQ wires from PLIC unit to CPU multiplexer
+    sc_vector<sc_signal<bool>> irq_srcs_n_{ "irq_srcs_n_", 6 };      ///< IRQ wires from uart/timer to PLIC unit
+
+    sc_signal<bool> &core_irq_ipi_n_{ cpu_irq_srcs_[3] };  ///< Interprocess interrupt - generated by CLINT
+    sc_signal<bool> &core_irq_time_n_{ cpu_irq_srcs_[7] }; ///< Time interrupt (RTC) - generated by CLINT
+    sc_signal<bool> &core_irq_mext_n_{
+        cpu_irq_srcs_[11]
+    }; ///< Machine External/Peripheral interrupt - generated by PLIC
+
+  private:
+    void readElfFiles(); // helper
+
+    FISoCParams fi_soc_params_{};
+};
+
+#endif // __COMMON_VP_SOC_HPP__

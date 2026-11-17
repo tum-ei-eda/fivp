@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2024 Chair of EDA, Technical University of Munich
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+/// @file test_hash_cost.cpp
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+#include "targetdictionary.hpp"
+#include "multilevel/mask_reference.hpp"
+#include "dhash/dhash.hpp"
+#include "dhash/shash.hpp"
+// #include "util/utility.hpp"
+
+#include <chrono>
+#include <iostream>
+#include <memory>
+#include <stdexcept>
+#include <vector>
+
+#include "V@TOP_NAME@_vrtlmodapi.hpp"
+#include "V@TOP_NAME@_vrtlmod_diffapi.hpp"
+
+#ifdef PERF_MEASUREMENT
+#include "util/performance.hpp"
+fivp::util::Performance_Measurements_Handler &__PERF__{ fivp::util::Performance_Measurements_Handler::i() };
+#endif
+
+#include "verilated.h"
+#include "verilated_save.h"
+
+// The generated differential API reads top-level ports as well as internal
+// state. Bind each port to independent zero-valued storage without constructing
+// a VP or advancing the simulation. These types cover the supported RTL tops.
+template <typename T>
+bool bind_hash_port(sc_core::sc_object &object, std::vector<std::shared_ptr<void>> &signals)
+{
+    auto *input = dynamic_cast<sc_core::sc_in<T> *>(&object);
+    auto *output = dynamic_cast<sc_core::sc_out<T> *>(&object);
+    if (!input && !output)
+        return false;
+    auto signal = std::make_shared<sc_core::sc_signal<T>>(sc_core::sc_gen_unique_name("hash_port"));
+    if (input)
+        input->bind(*signal);
+    else
+        output->bind(*signal);
+    signals.push_back(signal);
+    return true;
+}
+
+void bind_hash_ports(sc_core::sc_object &object, std::vector<std::shared_ptr<void>> &signals)
+{
+    if (auto *port = dynamic_cast<sc_core::sc_port_base *>(&object))
+    {
+        if (port->get_interface())
+            return;
+        if (!(bind_hash_port<bool>(object, signals) || bind_hash_port<sc_dt::sc_bv<2>>(object, signals) ||
+              bind_hash_port<sc_dt::sc_bv<3>>(object, signals) || bind_hash_port<sc_dt::sc_bv<4>>(object, signals) ||
+              bind_hash_port<sc_dt::sc_bv<5>>(object, signals) || bind_hash_port<sc_dt::sc_bv<8>>(object, signals) ||
+              bind_hash_port<sc_dt::sc_bv<12>>(object, signals) || bind_hash_port<sc_dt::sc_bv<16>>(object, signals) ||
+              bind_hash_port<sc_dt::sc_bv<32>>(object, signals) || bind_hash_port<sc_dt::sc_bv<64>>(object, signals)))
+            throw std::runtime_error(std::string("Unsupported hash-test port: ") + object.name());
+        return;
+    }
+    for (auto *child : object.get_child_objects())
+        bind_hash_ports(*child, signals);
+}
+
+#define N 10000
+std::size_t hash_vals[N] = {};
+std::size_t dhash_vals[N] = {};
+
+int sc_main(int argc, char **argv)
+{
+    std::cout << "N[" << (int)N << "]:\n";
+
+    // Hashing requires only model state, not a booted VP or CPU socket setup.
+    std::vector<std::shared_ptr<void>> io_signals;
+    // Preserve embedded CMake placeholders in generated type names.
+    // clang-format off
+    V@TOP_NAME@VRTLmodAPI faulty("faulty");
+    V@TOP_NAME@VRTLmodAPI ref("ref");
+    // clang-format on
+    bind_hash_ports(faulty.vrtl_, io_signals);
+    bind_hash_ports(ref.vrtl_, io_signals);
+    // clang-format off
+    V@TOP_NAME@VRTLmodAPIDifferential diff(faulty, ref);
+    // clang-format on
+
+    // TEST SERIALIZED HASHING:
+    const auto start_serial = std::chrono::steady_clock::now();
+    for (int i = 0; i < N; ++i)
+    {
+        dhash::HashSerialize c_serialize;
+#if defined(DEBUG)
+        if (i == 0)
+        {
+            c_serialize.print_buf();
+            std::cout << "==\n";
+        }
+#endif
+        c_serialize << faulty.vrtl_;
+#if defined(DEBUG)
+        if (i == 0)
+            c_serialize.print_buf();
+#endif
+        hash_vals[i] = c_serialize.hash();
+    }
+    const auto end_serial = std::chrono::steady_clock::now();
+    const std::chrono::duration<double> elapsed_seconds = end_serial - start_serial;
+#if defined(DEBUG)
+    for (int i = 0; i < N; ++i)
+        std::cout << "hash[" << i << "] = " << hash_vals[i] << std::endl;
+#endif
+    std::cout << "SERIAL: total[" << elapsed_seconds.count() << " s], average[" << (elapsed_seconds.count() / N)
+              << " s]" << std::endl;
+
+    // TEST DHASH:
+    VerilatedSave c_save;
+    c_save.open("reference.bin");
+    c_save << ref.vrtl_;
+    c_save.close();
+
+    // for(int i = 0; i < N; ++i)
+    //     c_restore[i].open("reference.bin");
+    VerilatedRestore c_restore;
+
+    const auto start_dhash = std::chrono::steady_clock::now();
+    for (int i = 0; i < N; ++i)
+    {
+        c_restore.open("reference.bin");
+        c_restore >> ref.vrtl_;
+        c_restore.close();
+        diff.diff_target_dictionaries();
+        // std::vector<vrtlfi::td::UniqueElementTriplet> diff_vec{  };
+        hash_vals[i] = fivp::hash_mro(0, diff.gen_nz_triplet_vec());
+    }
+    const auto end_dhash = std::chrono::steady_clock::now();
+    const std::chrono::duration<double> elapsed_seconds_dhash = end_dhash - start_dhash;
+#if defined(DEBUG)
+    for (int i = 0; i < N; ++i)
+        std::cout << "dhash[" << i << "] = " << dhash_vals[i] << std::endl;
+#endif
+    std::cout << "DHASH: total[" << elapsed_seconds_dhash.count() << " s], average["
+              << (elapsed_seconds_dhash.count() / N) << " s]" << std::endl;
+
+    // etiss::shutdown();
+    return 0;
+}

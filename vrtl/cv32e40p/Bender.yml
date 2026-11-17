@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Chair of EDA, Technical University of Munich
+
+# Keep each core in an independent graph: their FPnew revisions differ.
+package:
+  name: fivp_cv32e40p
+dependencies:
+  cv32e40p:
+    git: https://github.com/openhwgroup/cv32e40p.git
+    rev: 842bf0676f50589b84eea5fe2954eaf71b03a669
+  # The historical URL matches the upstream manifest and redirects to cvfpu.
+  # This commit is cvfpu v0.6.1; CMake compiles its pinned Git submodules.
+  fpnew:
+    git: https://github.com/pulp-platform/fpnew.git
+    rev: 4a241d48e7e16ebd146423769828fdcd7e90de61
+  # Constrain the legacy manifest graph so current releases cannot conflict.
+  # These Bender metadata dependencies do not replace the CMake RTL inventory.
+  common_cells:
+    git: https://github.com/pulp-platform/common_cells.git
+    rev: 8377412a4594c39c618ae4099983bf1e86bf08c4
+  fpu_div_sqrt_mvp:
+    git: https://github.com/pulp-platform/fpu_div_sqrt_mvp.git
+    rev: 83a601f97934ed5e06d737b9c80d98b08867c5fa
+  tech_cells_generic:
+    git: https://github.com/pulp-platform/tech_cells_generic.git
+    rev: e679a06138bd54b3f852ff61ac7752c58bc4e500

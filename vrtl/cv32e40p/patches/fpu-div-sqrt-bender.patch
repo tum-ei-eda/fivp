@@ -1,0 +1,11 @@
+--- a/Bender.yml
++++ b/Bender.yml
+@@ -1,8 +1,6 @@
+ package:
+   name: fpu_div_sqrt_mvp
+ 
+-dependencies:
+-  common_cells: { git: "https://github.com/pulp-platform/common_cells.git", version: 1.13.1 }
+ 
+ sources:
+   # Level 0

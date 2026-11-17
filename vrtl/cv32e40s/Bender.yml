@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Chair of EDA, Technical University of Munich
+
+# Keep each core in an independent graph: their FPnew revisions differ.
+package:
+  name: fivp_cv32e40s
+dependencies:
+  cv32e40s:
+    git: https://github.com/openhwgroup/cv32e40s.git
+    rev: b8d1efba11d878caa0e78021b37f67d960d82af8
