@@ -1,9 +1,15 @@
 # Fault Injection Virtual Prototype (fivp)
 
-FIVP runs processor RTL in a shared SystemC system-on-chip model and injects
-faults through vrtlmod. Core adapters connect CV32E40P, CV32E40S, CVA6 or Uquintus
-to the same memory, bus and peripheral implementations. Campaign tools prepare
-experiments and analyze their HDF5 results.
+> **TL;DR:** FIVP runs RISC-V software on processor RTL in a shared SystemC
+> system-on-chip model and injects faults with vrtlmod. Select a supported core,
+> prepare fault-injection campaigns, and analyze their HDF5 results. Use it to
+> study how hardware faults affect program execution and evaluate software or
+> hardware fault-tolerance techniques.
+
+Core adapters connect CV32E40P, CV32E40S, CVA6 or Uquintus to the same memory,
+bus and peripheral implementations. Supported cores and build profiles can
+accelerate campaigns with checkpointing and fault-effect equivalence checks;
+see the [build configuration guide](docs/build-configurations.md).
 
 ```mermaid
 flowchart LR
@@ -60,7 +66,11 @@ make
 
 Plain `make` configures and builds CV32E40P with the `rtl` profile, Release
 optimization and two build jobs. The executable is
-`build/cv32e40p-rtl/fivp-cv32e40p`. Set `JOBS` to fit available memory.
+`build/cv32e40p-rtl/fivp-cv32e40p`. Use `make -j4` or `make JOBS=4` to select
+four build jobs. An explicit `JOBS` setting (command line, `config.mk` or
+environment) takes precedence over `-jN`; without either, the limit is two.
+Bare `make -j` also retains the two-job limit. Choose the count to fit available
+memory; configuration, RTL generation and final linking can have serial phases.
 `config.mk` is ignored by Git; command-line assignments override its settings.
 Existing environment values also supply settings that the file leaves unset.
 
@@ -163,8 +173,12 @@ ctest --test-dir build/cv32e40p-rtl --output-on-failure -j1
 
 CMake requires `VP` and `MODE`. Use
 `-DFIVP_BENDER_EXECUTABLE=/path/to/bender` if Bender is not on `PATH`.
-`-DETISS_ENABLE_SYNCTIME_EXCEPTIONS=ON` enables that ABI setting when building
-ETISS from source; an installed ETISS exports its own matching definitions.
+FIVP enables `ETISS_ENABLE_SYNCTIME_EXCEPTIONS=ON` when building ETISS from
+source: the pinned ETISS-SC integration requires exception-returning `syncTime`
+callbacks. An explicit or cached `OFF` setting is rejected during configuration;
+reconfigure with `CMAKE_ARGS='-DETISS_ENABLE_SYNCTIME_EXCEPTIONS=ON'`, retaining
+any other options you need. Installed ETISS packages must also be built with
+this option enabled and export their matching ABI definitions.
 Keep the selected Python development library and Boost.Python versions matched.
 
 ## Usage
@@ -246,6 +260,34 @@ If a run crashes and leaves HDF5 SWMR flags behind, clear the campaign state and
 scripts/clear_campaign_hdf5_state.sh path/to/campaign.hdf5
 mpirun --use-hwthread-cpus python3 scripts/run_campaign.py --resume path/to/campaign.hdf5
 ```
+
+## Cite us
+
+If you use FIVP in your research, please cite our DATE 2025 paper:
+
+[Johannes Geier, Leonidas Kontopoulos, Daniel Mueller-Gritschneder, and Ulf
+Schlichtmann. **Rapid Fault Injection Simulation by Hash-Based Differential Fault
+Effect Equivalence Checks.** 2025 Design, Automation & Test in Europe Conference
+(DATE), pp. 1–7.](https://doi.org/10.23919/DATE64628.2025.10993266)
+
+<details>
+<summary>BibTeX</summary>
+
+```bibtex
+@inproceedings{geier2025rapid,
+  author = {Geier, Johannes and Kontopoulos, Leonidas and Mueller-Gritschneder, Daniel and Schlichtmann, Ulf},
+  title = {Rapid Fault Injection Simulation by Hash-Based Differential Fault Effect Equivalence Checks},
+  booktitle = {2025 Design, Automation \& Test in Europe Conference (DATE)},
+  publisher = {IEEE},
+  year = {2025},
+  pages = {1--7},
+  doi = {10.23919/DATE64628.2025.10993266}
+}
+```
+
+</details>
+
+Machine-readable citation metadata is available in [CITATION.cff](CITATION.cff).
 
 ## Development
 
