@@ -22,6 +22,12 @@ from pathlib import Path
 
 import copy
 import sys
+import json
+import math
+import tempfile
+import time
+import uuid
+from datetime import datetime, timezone
 
 import hdf_types
 
@@ -30,11 +36,104 @@ from collections import OrderedDict
 TAG_CLIENT_ACK=100
 TAG_REQUEST_JOB=111
 TAG_SEND_JOB=112
+TAG_CLI_OPTIONS=121
+TAG_ENV_CONFIG=122
+TAG_PENDING_JOBS=123
+TAG_SETUP_ACK=124
+TAG_STOP_ACK=125
+
+
+class CampaignWatchdog:
+    """Bound rank-zero MPI coordination without reading live worker HDF5 files."""
+
+    def __init__(self, timeout, campaign_fpath):
+        self.timeout = float(timeout)
+        if not math.isfinite(self.timeout) or self.timeout < 0:
+            raise ValueError("Inactivity timeout must be finite and nonnegative")
+        self.report_path = Path(campaign_fpath).parent / 'watchdog.json'
+        self.pending = {}
+        self.report = {
+            'run_id': str(uuid.uuid4()),
+            'started_utc': datetime.now(timezone.utc).isoformat(),
+            'timeout_seconds': self.timeout,
+        }
+        self.failed = False
+        self.publish('running')
+
+    def publish(self, status, **details):
+        if not self.timeout:
+            return
+        self.report.update(status=status, **details)
+        temporary_path = None
+        try:
+            with tempfile.NamedTemporaryFile(mode='w', dir=self.report_path.parent,
+                                             prefix='.watchdog-', suffix='.json',
+                                             delete=False) as output:
+                temporary_path = Path(output.name)
+                json.dump(self.report, output, indent=2)
+                output.write('\n')
+            os.replace(temporary_path, self.report_path)
+        except OSError:
+            logging.exception("Could not write watchdog report %s", self.report_path)
+        finally:
+            if temporary_path is not None:
+                temporary_path.unlink(missing_ok=True)
+
+    def complete(self):
+        self.publish('completed', finished_utc=datetime.now(timezone.utc).isoformat())
+
+    def interrupt(self, error):
+        if not self.failed:
+            self.publish('interrupted', error=str(error),
+                         finished_utc=datetime.now(timezone.utc).isoformat())
+
+    def expect(self, worker, phase, joblist=None):
+        self.pending[worker] = {
+            'phase': phase,
+            'since': time.monotonic(),
+            'assigned_experiment_ids': [int(job[0][1]) for job in joblist[1]] if joblist else [],
+        }
+
+    def forget(self, worker):
+        self.pending.pop(worker, None)
+
+    def check(self):
+        if not self.timeout:
+            return
+        now = time.monotonic()
+        for worker, state in self.pending.items():
+            elapsed = now - state['since']
+            if elapsed < self.timeout:
+                continue
+            # A coordination timeout is not a simulated experiment outcome.
+            self.failed = True
+            self.publish('failed', reason='mpi_inactivity', phase=state['phase'],
+                         rank=worker, assigned_experiment_ids=state['assigned_experiment_ids'],
+                         elapsed_seconds=elapsed, finished_utc=datetime.now(timezone.utc).isoformat())
+            raise TimeoutError(
+                f"MPI inactivity timeout: rank {worker}, phase {state['phase']}, "
+                f"experiments {state['assigned_experiment_ids']}, "
+                f"{elapsed:.3f}s without progress (limit {self.timeout:g}s)"
+            )
+
+    def pause(self):
+        # The deadline is checked on every poll, even when another rank is busy.
+        self.check()
+        time.sleep(min(0.1, self.timeout))
+
+
+def inactivity_timeout_value(ctx, param, value):
+    if not math.isfinite(value) or value < 0:
+        raise click.BadParameter('must be finite and nonnegative', ctx=ctx, param=param)
+    return value
 
 
 class Core:
     def __init__(self, options=None):
         self.options = options
+        self.watchdog = None
+        if rank == 0 and options is not None:
+            self.watchdog = CampaignWatchdog(options.get('inactivity_timeout', 0), options['campaign_fpath'])
 
         self.sim_targets = []
         self.rank = rank
@@ -308,8 +407,46 @@ class Core:
             with h5py.File(self.mro_h5_file_path, 'a', libver='latest') as mro_h5_file:
                 logging.debug(" ".join(["Rank[", str(rank), "] mro_h5_file_path:", str(self.mro_h5_file_path)]))
 
+    def distribute(self, value, tag, phase):
+        # Startup uses point-to-point object messages so rank zero can time out
+        # even when a worker never reaches the initial options rendezvous.
+        if rank != 0:
+            value = comm.recv(source=0, tag=tag)
+            comm.send('ack', dest=0, tag=TAG_SETUP_ACK)
+            return value
+        sends = {}
+        acknowledgements = {}
+        for worker in range(1, size):
+            self.watchdog.expect(worker, phase)
+            acknowledgements[worker] = comm.irecv(source=worker, tag=TAG_SETUP_ACK)
+            sends[worker] = comm.isend(value, dest=worker, tag=tag)
+        if not self.watchdog.timeout:
+            for worker in sends:
+                sends[worker].wait()
+                acknowledgements[worker].wait()
+                self.watchdog.forget(worker)
+            return value
+        while sends or acknowledgements:
+            progressed = False
+            for worker, request in list(sends.items()):
+                if request.test()[0]:
+                    del sends[worker]
+                    progressed = True
+                    if worker not in acknowledgements:
+                        self.watchdog.forget(worker)
+            for worker, request in list(acknowledgements.items()):
+                if request.test()[0]:
+                    del acknowledgements[worker]
+                    progressed = True
+                    if worker not in sends:
+                        self.watchdog.forget(worker)
+            self.watchdog.check()
+            if (sends or acknowledgements) and not progressed:
+                self.watchdog.pause()
+        return value
+
     def send_recv_cli_options(self, options=None):
-        self.options = comm.bcast(options, root=0)
+        self.options = self.distribute(options, TAG_CLI_OPTIONS, 'options')
 
     def is_dhash(self):
         dict = hdf_types.get_empty_h5_env_attrs_dict()
@@ -329,11 +466,11 @@ class Core:
                     if 'dhash_host_address' in add_options: dict['dhash_host_address'] = add_options['dhash_host_address']
                     if 'dhash_host_port' in add_options: dict['dhash_host_port'] = add_options['dhash_host_port']
 
-        self.env_cfg = comm.bcast(dict, root=0)
+        self.env_cfg = self.distribute(dict, TAG_ENV_CONFIG, 'environment')
         logging.debug(" ".join(["Rank[", str(rank), "] env_cfg:", str(self.env_cfg)]))
 
     def send_recv_has_pending_jobs(self, has_pending_jobs=None):
-        return comm.bcast(has_pending_jobs, root=0)
+        return self.distribute(has_pending_jobs, TAG_PENDING_JOBS, 'pending_jobs')
 
     def client_requests_job(self):
         if rank != 0:
@@ -344,6 +481,8 @@ class Core:
                 logging.debug("C[" + str(rank) + "] gathered job " + str(data))
                 comm.send('ack', dest=0, tag=TAG_CLIENT_ACK)
                 return data[1]
+            if cmd == 'stop' and self.options.get('inactivity_timeout', 0):
+                comm.send('ack', dest=0, tag=TAG_STOP_ACK)
         return None
 
     def create_job_list(self):
@@ -587,8 +726,11 @@ class Core:
 @click.option('--consolidate/--no-consolidate', default=False)
 @click.option('--eos_diff/--no-eos_diff', default=False)
 @click.option('--resume/--no-resume', default=False, help='Reuse completed worker results and only issue unfinished experiments')
+@click.option('--inactivity-timeout', default=0.0, type=float, callback=inactivity_timeout_value,
+              show_default=True, metavar='SECONDS',
+              help='Abort on per-worker MPI coordination inactivity; 0 disables the watchdog')
 #@click.option('--analyze/--no-analyze', default=False)
-def server(campaign_fpath, log_level, consolidate, eos_diff, resume):
+def server(campaign_fpath, log_level, consolidate, eos_diff, resume, inactivity_timeout=0.0):
     logging.info("Starting Run Campaign - SERVER(" + str(rank) + ")")
     if size < 2:
         raise click.ClickException("Campaign execution requires at least two MPI ranks (one server and one worker)")
@@ -600,35 +742,42 @@ def server(campaign_fpath, log_level, consolidate, eos_diff, resume):
         'consolidate': consolidate,
         'eos_diff': eos_diff,
         'resume': resume,
+        'inactivity_timeout': inactivity_timeout,
         #'analyze': analyze,
     }
 
     core = Core(options)
-    logging.info("Send options")
-    core.send_recv_cli_options(options)
-    logging.info("Open HDF5 Files")
-    core.open_h5_file()
-    logging.info("Read and Distribute Environment Config")
+    try:
+        logging.info("Send options")
+        core.send_recv_cli_options(options)
+        logging.info("Open HDF5 Files")
+        core.open_h5_file()
+        logging.info("Read and Distribute Environment Config")
 
-    # Launch the first instance of the DhashServer
-    #core.send_recv_common_env_cfg()
-    dhash_cmd = None
-    if core.is_dhash():
-        dhash_cfg = {}
-        port = simulate.get_tcp_port()
-        dhash_cfg['dhash_host_address'] = '127.0.0.1'
-        dhash_cfg['dhash_host_port'] = port #'46853'#port #'1234'#port#'1234'#port
+        # Launch the first instance of the DhashServer
+        #core.send_recv_common_env_cfg()
+        dhash_cmd = None
+        if core.is_dhash():
+            dhash_cfg = {}
+            port = simulate.get_tcp_port()
+            dhash_cfg['dhash_host_address'] = '127.0.0.1'
+            dhash_cfg['dhash_host_port'] = port #'46853'#port #'1234'#port#'1234'#port
 
-        logging.info("Write Environment Config in Worker HDF5s")
-        core.send_recv_common_env_cfg(dhash_cfg)
+            logging.info("Write Environment Config in Worker HDF5s")
+            core.send_recv_common_env_cfg(dhash_cfg)
 
-        dhash_server_exe = os.path.dirname(core.env_cfg['FIVP_EXE']) + "/src/common/dhash_server"
-        dhash_cmd = [dhash_server_exe, str(dhash_cfg['dhash_host_port']), core.env_cfg['dhash_path']]
+            dhash_server_exe = os.path.dirname(core.env_cfg['FIVP_EXE']) + "/src/common/dhash_server"
+            dhash_cmd = [dhash_server_exe, str(dhash_cfg['dhash_host_port']), core.env_cfg['dhash_path']]
+        else:
+            core.send_recv_common_env_cfg()
+
+        with simulate.running_dhash_server(dhash_cmd):
+            run_jobs(core)
+    except BaseException as error:
+        core.watchdog.interrupt(error)
+        raise
     else:
-        core.send_recv_common_env_cfg()
-
-    with simulate.running_dhash_server(dhash_cmd):
-        run_jobs(core)
+        core.watchdog.complete()
 
 
 def run_jobs(core):
@@ -637,6 +786,9 @@ def run_jobs(core):
     has_pending_jobs = core.send_recv_has_pending_jobs(core.n_experiments > 0)
     if not has_pending_jobs:
         logging.info("NO JOBS left to do.")
+        return
+    if core.options.get('inactivity_timeout', 0):
+        run_jobs_with_watchdog(core)
         return
     comm.Barrier()
 
@@ -680,6 +832,75 @@ def run_jobs(core):
 
     logging.info("NO JOBS left to do.")
 
+
+def run_jobs_with_watchdog(core):
+    watchdog = core.watchdog
+    workers = {}
+    for worker in range(1, size):
+        watchdog.expect(worker, 'worker_request')
+        workers[worker] = {
+            'phase': 'worker_request',
+            'receive': comm.irecv(source=worker, tag=TAG_REQUEST_JOB),
+            'joblist': None,
+        }
+
+    logging.info("Server: Starting Job List Assignment with %gs inactivity timeout", watchdog.timeout)
+    with tqdm(total=core.n_experiments, desc="Issued Experiments", position=0, leave=True, dynamic_ncols=True) as issue_pbar:
+        with tqdm(total=core.n_experiments, desc="Completed Experiments", position=1, leave=True, dynamic_ncols=True) as complete_pbar:
+            while workers:
+                progressed = False
+                # Poll every rank before checking deadlines. A completed request
+                # from one rank cannot reset another rank's activity timestamp.
+                for worker, state in list(workers.items()):
+                    if 'send' in state and state['send'].test()[0]:
+                        del state['send']
+                        progressed = True
+                    if 'receive' in state:
+                        ready, _ = state['receive'].test()
+                        if ready:
+                            del state['receive']
+                            progressed = True
+                    if 'receive' in state or 'send' in state:
+                        continue
+                    if state['phase'] == 'stop_ack':
+                        watchdog.forget(worker)
+                        del workers[worker]
+                        continue
+                    if state['phase'] == 'job_ack':
+                        state['phase'] = 'worker_request'
+                        state['receive'] = comm.irecv(source=worker, tag=TAG_REQUEST_JOB)
+                        watchdog.expect(worker, 'worker_request', state['joblist'])
+                        continue
+
+                    watchdog.forget(worker)
+                    if state['joblist'] is not None:
+                        core.process_done_job_list(state['joblist'], worker)
+                        complete_pbar.update(len(state['joblist'][1]))
+                    if core.experiment_job_partitions[worker]:
+                        joblist = core.experiment_job_partitions[worker].pop(0)
+                        watchdog.expect(worker, 'job_ack', joblist)
+                        workers[worker] = {
+                            'phase': 'job_ack',
+                            'joblist': joblist,
+                            'receive': comm.irecv(source=worker, tag=TAG_CLIENT_ACK),
+                            'send': comm.isend(['job', joblist], dest=worker, tag=TAG_SEND_JOB),
+                        }
+                        issue_pbar.update(len(joblist[1]))
+                    else:
+                        # Eager send completion alone does not prove that the
+                        # worker received stop; keep watching until it confirms.
+                        watchdog.expect(worker, 'stop_ack')
+                        workers[worker] = {
+                            'phase': 'stop_ack',
+                            'receive': comm.irecv(source=worker, tag=TAG_STOP_ACK),
+                            'send': comm.isend(['stop'], dest=worker, tag=TAG_SEND_JOB),
+                        }
+                watchdog.check()
+                if workers and not progressed:
+                    watchdog.pause()
+    logging.info("NO JOBS left to do.")
+
+
 def client():
     logging.info("Starting Run Campaign - CLIENT(" + str(rank) + ")")
     core = Core()
@@ -688,7 +909,8 @@ def client():
     has_pending_jobs = core.send_recv_has_pending_jobs()
     if not has_pending_jobs:
         return
-    comm.Barrier()
+    if not core.options.get('inactivity_timeout', 0):
+        comm.Barrier()
     core.open_h5_file()
     core.write_h5_env_cfg()
     core.create_mro_h5()

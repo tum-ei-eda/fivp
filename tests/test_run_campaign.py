@@ -3,10 +3,11 @@
 from pathlib import Path
 from types import SimpleNamespace
 import shutil
+import json
 import sys
 import tempfile
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 import h5py
 import numpy as np
@@ -297,6 +298,239 @@ class CampaignLifecycle(unittest.TestCase):
             run_campaign.main()
             server.assert_called_once_with()
             client.assert_not_called()
+
+class FakeClock:
+    def __init__(self):
+        self.now = 0.0
+        self.sleeps = []
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.now = round(self.now + seconds, 8)
+
+
+class FakeRequest:
+    def __init__(self, clock, delay=0, data='ack'):
+        self.clock = clock
+        self.ready_at = None if delay is None else clock.now + delay
+        self.data = data
+
+    def test(self):
+        ready = self.ready_at is not None and self.clock.now >= self.ready_at
+        return ready, self.data if ready else None
+
+    def wait(self):
+        raise AssertionError('Enabled watchdog must not block in MPI wait()')
+
+
+class FakeCoordinatorComm:
+    def __init__(self, clock, delays=None, send_delay=0):
+        self.clock = clock
+        self.delays = {key: list(value) for key, value in (delays or {}).items()}
+        self.send_delay = send_delay
+        self.sent = []
+        self.received = []
+
+    def irecv(self, source, tag):
+        self.received.append((source, tag))
+        queue = self.delays.get((source, tag))
+        delay = queue.pop(0) if queue else 0
+        return FakeRequest(self.clock, delay)
+
+    def isend(self, value, dest, tag):
+        self.sent.append((dest, tag, value))
+        return FakeRequest(self.clock, self.send_delay)
+
+
+class CampaignWatchdogTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.campaign = self.root / 'campaign.hdf5'
+        self.campaign.write_bytes(b'campaign must not be opened by watchdog')
+        self.clock = FakeClock()
+        self.addCleanup(patch.stopall)
+        patch.object(run_campaign.time, 'monotonic', self.clock.monotonic).start()
+        patch.object(run_campaign.time, 'sleep', self.clock.sleep).start()
+        patch.object(run_campaign, 'rank', 0).start()
+        patch.object(run_campaign, 'size', 3).start()
+        patch.object(run_campaign, 'tqdm').start()
+        self.options = {'campaign_fpath': str(self.campaign), 'inactivity_timeout': 0.5}
+        self.core = run_campaign.Core(self.options)
+        self.core.process_done_job_list = Mock()
+
+    def report(self):
+        return json.loads((self.root / 'watchdog.json').read_text())
+
+    def use_comm(self, delays=None, send_delay=0):
+        comm = FakeCoordinatorComm(self.clock, delays, send_delay)
+        patch.object(run_campaign, 'comm', comm).start()
+        return comm
+
+    @staticmethod
+    def job(exp_id):
+        return ((1, exp_id), [((f'EX_{exp_id:03}', exp_id), {})])
+
+    def run_jobs(self, partitions):
+        self.core.experiment_job_partitions = {worker: list(jobs) for worker, jobs in partitions.items()}
+        self.core.n_experiments = sum(len(jobs) for jobs in partitions.values())
+        run_campaign.run_jobs_with_watchdog(self.core)
+
+    def test_lifecycle_replaces_stale_failure_and_disabled_preserves_record(self):
+        first = self.report()
+        self.assertEqual(first['status'], 'running')
+        self.assertEqual(first['timeout_seconds'], 0.5)
+        self.assertTrue(first['started_utc'])
+        self.core.watchdog.complete()
+        self.assertEqual(self.report()['status'], 'completed')
+        self.core.watchdog.interrupt(RuntimeError('setup failed'))
+        self.assertEqual(self.report()['status'], 'interrupted')
+        self.assertEqual(self.report()['error'], 'setup failed')
+        previous = (self.root / 'watchdog.json').read_bytes()
+        disabled = run_campaign.CampaignWatchdog(0, self.campaign)
+        disabled.expect(1, 'worker_request')
+        self.clock.now = 1000
+        disabled.check()
+        disabled.complete()
+        self.assertEqual((self.root / 'watchdog.json').read_bytes(), previous)
+        self.core = run_campaign.Core(self.options)
+        self.assertNotEqual(self.report()['run_id'], first['run_id'])
+        self.assertEqual(self.report()['status'], 'running')
+        self.assertNotIn('error', self.report())
+
+    def test_startup_waits_for_each_worker_and_reports_missing_rank(self):
+        for phase, tag in (('options', run_campaign.TAG_CLI_OPTIONS),
+                           ('environment', run_campaign.TAG_ENV_CONFIG),
+                           ('pending_jobs', run_campaign.TAG_PENDING_JOBS)):
+            with self.subTest(phase=phase):
+                self.core = run_campaign.Core(self.options)
+                self.use_comm({(2, run_campaign.TAG_SETUP_ACK): [None]})
+                with self.assertRaisesRegex(TimeoutError, f'rank 2, phase {phase}'):
+                    self.core.distribute({'value': 123}, tag, phase)
+                report = self.report()
+                self.assertEqual(report['status'], 'failed')
+                self.assertEqual(report['assigned_experiment_ids'], [])
+                self.assertEqual(report['rank'], 2)
+                self.assertGreaterEqual(report['elapsed_seconds'], 0.5)
+
+    def test_startup_send_completion_is_bounded_too(self):
+        self.use_comm(send_delay=None)
+        with self.assertRaisesRegex(TimeoutError, 'phase options'):
+            self.core.send_recv_cli_options(self.options)
+        self.assertEqual(self.report()['status'], 'failed')
+
+    def test_disabled_startup_uses_blocking_waits_and_worker_receives_options(self):
+        self.core = run_campaign.Core({**self.options, 'inactivity_timeout': 0})
+        comm = Mock()
+        with patch.object(run_campaign, 'comm', comm):
+            self.core.send_recv_cli_options(self.core.options)
+            self.assertEqual(comm.isend.return_value.wait.call_count, 2)
+            self.assertEqual(comm.irecv.return_value.wait.call_count, 2)
+            comm.isend.return_value.test.assert_not_called()
+            comm.irecv.return_value.test.assert_not_called()
+            with patch.object(run_campaign, 'rank', 1):
+                worker = run_campaign.Core()
+                comm.recv.return_value = self.options
+                worker.send_recv_cli_options()
+                self.assertEqual(worker.options, self.options)
+                comm.recv.assert_called_once_with(source=0, tag=run_campaign.TAG_CLI_OPTIONS)
+                comm.send.assert_called_once_with('ack', dest=0, tag=run_campaign.TAG_SETUP_ACK)
+
+    def test_initial_worker_request_timeout_preserves_hdf5_and_aborts(self):
+        worker_path = self.root / 'w_1.hdf5'
+        worker_path.write_bytes(b'existing worker result')
+        self.use_comm({(1, run_campaign.TAG_REQUEST_JOB): [None]})
+        with patch.object(run_campaign, 'comm') as comm:
+            comm.irecv.side_effect = FakeCoordinatorComm(
+                self.clock, {(1, run_campaign.TAG_REQUEST_JOB): [None]}).irecv
+            comm.isend.side_effect = FakeCoordinatorComm(self.clock).isend
+            with patch.object(run_campaign, 'server', side_effect=lambda: self.run_jobs({1: [self.job(0)], 2: []})), \
+                 patch.object(sys, 'argv', ['run_campaign.py']):
+                with self.assertRaisesRegex(TimeoutError, 'rank 1, phase worker_request'):
+                    run_campaign.main()
+            comm.Abort.assert_called_once_with(1)
+        self.assertEqual(self.campaign.read_bytes(), b'campaign must not be opened by watchdog')
+        self.assertEqual(worker_path.read_bytes(), b'existing worker result')
+        self.assertEqual(self.report()['assigned_experiment_ids'], [])
+        self.core.process_done_job_list.assert_not_called()
+        self.assertFalse(list(self.root.glob('.watchdog-*')))
+
+    def test_busy_other_worker_cannot_reset_stalled_worker_deadline(self):
+        self.use_comm({(1, run_campaign.TAG_REQUEST_JOB): [0, None],
+                       (2, run_campaign.TAG_REQUEST_JOB): [0] + [0.1] * 20})
+        with self.assertRaisesRegex(TimeoutError, 'rank 1, phase worker_request'):
+            self.run_jobs({1: [self.job(0)], 2: [self.job(i) for i in range(1, 21)]})
+        self.assertGreater(self.core.process_done_job_list.call_count, 0)
+        self.assertTrue(all(call.args[1] == 2 for call in self.core.process_done_job_list.call_args_list))
+        report = self.report()
+        self.assertEqual(report['assigned_experiment_ids'], [0])
+        self.assertEqual(report['reason'], 'mpi_inactivity')
+        self.assertEqual(report['elapsed_seconds'], 0.5)
+        self.assertTrue(all(0 < duration <= 0.1 for duration in self.clock.sleeps))
+        self.core.watchdog.interrupt(TimeoutError('propagating'))
+        self.assertEqual(self.report(), report)
+
+    def test_ack_timeout_keeps_assignment_and_does_not_consolidate_it(self):
+        self.use_comm({(1, run_campaign.TAG_CLIENT_ACK): [None],
+                       (2, run_campaign.TAG_REQUEST_JOB): [0, 0.1]})
+        with self.assertRaisesRegex(TimeoutError, 'rank 1, phase job_ack'):
+            self.run_jobs({1: [self.job(17)], 2: [self.job(2)]})
+        self.assertEqual(self.report()['assigned_experiment_ids'], [17])
+        self.core.process_done_job_list.assert_called_once_with(self.job(2), 2)
+
+    def test_healthy_workers_drain_all_jobs_past_total_timeout(self):
+        comm = self.use_comm({(1, run_campaign.TAG_REQUEST_JOB): [0] + [0.2] * 4,
+                              (2, run_campaign.TAG_REQUEST_JOB): [0, 0.1]})
+        self.run_jobs({1: [self.job(i) for i in range(4)], 2: [self.job(4)]})
+        self.assertEqual(self.core.process_done_job_list.call_count, 5)
+        self.assertGreater(self.clock.now, self.options['inactivity_timeout'])
+        self.assertEqual(self.core.watchdog.pending, {})
+        self.assertEqual(sum(value[0] == 'stop' for _, _, value in comm.sent), 2)
+        for worker in (1, 2):
+            self.assertEqual(comm.received.count((worker, run_campaign.TAG_STOP_ACK)), 1)
+        self.core.watchdog.complete()
+        self.assertEqual(self.report()['status'], 'completed')
+
+    def test_missing_stop_ack_cannot_complete_after_an_eager_send(self):
+        comm = self.use_comm({(1, run_campaign.TAG_STOP_ACK): [None]})
+        with self.assertRaisesRegex(TimeoutError, 'rank 1, phase stop_ack'):
+            self.run_jobs({1: [self.job(0)], 2: [self.job(1)]})
+        # Both workers already requested more work, so their results are valid;
+        # rank 1 then stalls before receiving the final stop message.
+        self.assertEqual(self.core.process_done_job_list.call_count, 2)
+        self.assertEqual(sum(value[0] == 'stop' for _, _, value in comm.sent), 2)
+        self.assertEqual(self.report()['status'], 'failed')
+        self.assertEqual(self.report()['assigned_experiment_ids'], [])
+        self.assertEqual(self.core.watchdog.pending.keys(), {1})
+
+    def test_worker_acknowledges_stop_only_with_watchdog_enabled(self):
+        for timeout in (0, 0.5):
+            with self.subTest(timeout=timeout), patch.object(run_campaign, 'rank', 1), \
+                 patch.object(run_campaign, 'comm') as comm:
+                core = run_campaign.Core({**self.options, 'inactivity_timeout': timeout})
+                comm.recv.return_value = ['stop']
+                self.assertIsNone(core.client_requests_job())
+                expected = [call('req', dest=0, tag=run_campaign.TAG_REQUEST_JOB)]
+                if timeout:
+                    expected.append(call('ack', dest=0, tag=run_campaign.TAG_STOP_ACK))
+                self.assertEqual(comm.send.call_args_list, expected)
+
+    def test_invalid_timeouts_are_rejected_and_help_describes_disable(self):
+        runner = CliRunner()
+        for value in ('-1', 'nan', 'inf', '-inf'):
+            with self.subTest(value=value):
+                result = runner.invoke(run_campaign.server,
+                                       ['--inactivity-timeout', value, str(self.campaign)])
+                self.assertEqual(result.exit_code, 2)
+                self.assertIn('finite and nonnegative', result.output)
+        help_result = runner.invoke(run_campaign.server, ['--help'])
+        self.assertEqual(help_result.exit_code, 0)
+        self.assertIn('--inactivity-timeout', help_result.output)
+        self.assertIn('0 disables', help_result.output)
 
 
 if __name__ == '__main__':

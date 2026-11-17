@@ -197,7 +197,11 @@ consolidation of missing or variable-length observations. Setup and scheduling
 tests substitute the generated target module, simulator and MPI communication;
 they do not validate native core behavior. Subprocess tests also cover large
 diagnostic output, timeout cleanup and launch failures. The runner tests do not
-require a working MPI runtime.
+require a working MPI runtime. A fake monotonic clock and MPI requests also
+cover the coordinator inactivity watchdog: startup rendezvous and send stalls,
+missing job/stop acknowledgements, a stalled worker while peers progress, healthy
+job draining, lifecycle diagnostics, CLI validation and disabled compatibility.
+These watchdog tests do not launch fault injection or read live campaign data.
 
 Run all Python regressions together with:
 

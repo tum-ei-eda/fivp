@@ -45,6 +45,38 @@ and replaces their previous result and mask-reference groups. Failed experiment,
 checkpoint and replay runs retain the command, stdout, stderr and temporary artifacts in the campaign
 output directory; the command preserves shell quoting for paths with spaces.
 
+Use `--inactivity-timeout SECONDS` to bound each worker's MPI coordination
+silence independently. The native default is `0` (disabled); the value must be
+finite and nonnegative. For example, this permits at most 15 minutes without a
+worker's startup acknowledgement, job acknowledgement or next job request:
+
+```sh
+mpirun --use-hwthread-cpus python3 scripts/run_campaign.py \
+  --inactivity-timeout 900 --consolidate build/campaign/campaign.hdf5
+```
+
+Other workers' progress does not reset a stalled worker's timer. A worker sends
+its next request after finishing its assigned batch (currently one experiment),
+so a long-running simulation without a request can trigger the watchdog even
+while consuming CPU. The limit is independent of the simulator's cycle limit
+and the campaign's total runtime. Rank zero polls nonblocking startup messages,
+job requests, acknowledgements and stop sends/acknowledgements, sleeping at
+most 0.1 seconds between idle polls. This bounds coordinator protocol waits; it cannot interrupt
+rank zero blocked inside HDF5/filesystem work or a blocked MPI implementation.
+
+Enabled launches atomically replace `CAMPAIGN_DIR/watchdog.json` with a new
+`run_id`, `started_utc`, `timeout_seconds` and `status: running`. Normal coordinator
+completion records `completed`; another caught coordinator exception records
+`interrupted`. A timeout records `failed`, `reason: mpi_inactivity`, the stalled
+`rank`, `phase`, `assigned_experiment_ids`, `elapsed_seconds` and `finished_utc`,
+then raises through the MPI abort path. The record describes campaign execution,
+not an experiment's simulated outcome. The watchdog does not inspect or change
+live worker HDF5 data, mark an unfinished experiment complete, or resume it
+automatically. Existing completed worker results remain available for recovery.
+An externally killed rank zero may leave a `running` record; disabled launches
+leave any previous record untouched. Check the run ID and process exit status
+when interpreting the file.
+
 After a crashed campaign, inspect which files would be cleared, then clear them
 and resume unfinished experiments:
 
