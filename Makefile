@@ -11,7 +11,10 @@ MODE ?= rtl
 BUILD_DIR ?= build/$(VP)-$(MODE)
 BUILD_TYPE ?= Release
 BUILD_TESTING ?= ON
-JOBS ?= 2
+# Expand lazily: GNU Make finalizes -j in MAKEFLAGS after reading this file.
+# value leaves MAKEOVERRIDES unexpanded, so -j text in variable values is ignored.
+# Explicit JOBS wins; a numeric make -jN supplies the default, otherwise use two.
+JOBS ?= $(or $(patsubst -j%,%,$(filter -j%,$(value MAKEFLAGS))),2)
 CMAKE ?= cmake
 CTEST ?= ctest
 BENDER ?= bender
@@ -34,7 +37,8 @@ help:
 	  'make test-python  Run Python regressions without building a simulator' \
 	  'make clean     Remove compiled outputs using the configured build tool' \
 	  '' \
-	  'Defaults: VP=cv32e40p MODE=rtl BUILD_TYPE=Release JOBS=2' \
+	  'Defaults: VP=cv32e40p MODE=rtl BUILD_TYPE=Release' \
+	  'Build jobs: explicit JOBS, otherwise make -jN, otherwise 2 (also for bare -j)' \
 	  'Build directory: build/<VP>-<MODE> (override with BUILD_DIR)' \
 	  'Example: make VP=uquintus MODE=rtl JOBS=2' \
 	  'Copy config.mk.example to config.mk for local dependency paths.' \

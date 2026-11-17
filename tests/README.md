@@ -4,6 +4,14 @@ Shared C++ runtime and data-handling regressions live directly in `tests/` and
 are registered by [CMakeLists.txt](CMakeLists.txt). Core-specific native fixtures
 live in subdirectories, including [cva6/](cva6/README.md) and [uquintus/](uquintus/README.md).
 
+The Make entry-point regression checks job-count precedence, dry runs and actual
+parallel execution in a small CMake fixture. It needs Python, GNU Make and CMake;
+Ninja is also tested when installed. It does not build simulator dependencies:
+
+```sh
+python3 tests/test_make_entry.py
+```
+
 Run the build profile resolver regression without configuring dependencies:
 
 ```sh

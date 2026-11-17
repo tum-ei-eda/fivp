@@ -156,10 +156,16 @@ cmake --build build/etiss --parallel 2
 cmake --install build/etiss
 ```
 
-Then configure FIVP with `-DETISS_PREFIX="$PWD/build/etiss-install"`. Keep ETISS's
-exported ABI definitions consistent with the installed library. Omitting an
-installed package lets FIVP build the same unmodified pinned source in its own
-build tree. FIVP configuration does not modify an installed ETISS package.
+Then configure FIVP with `-DETISS_PREFIX="$PWD/build/etiss-install"`.
+`ETISS_ENABLE_SYNCTIME_EXCEPTIONS=ON` is required by the pinned ETISS-SC
+integration: its `syncTime` callback returns exception codes, including
+`CPUFINISHED`, to stop the ISS. Keep ETISS's exported ABI definitions consistent
+with the installed library. Omitting an installed package lets FIVP build the
+same unmodified pinned source in its own build tree, defaulting this option to
+`ON`. An explicit or cached `OFF` setting is rejected during configuration;
+reconfigure with `-DETISS_ENABLE_SYNCTIME_EXCEPTIONS=ON`. FIVP configuration
+does not modify an installed ETISS package; rebuild an incompatible installation
+with the required option instead of adding a definition only to its consumers.
 Rebuild installed ETISS packages prepared with the retired
 `etiss.patch` to remove its ISA exclusions and reserved-instruction termination
 behavior.

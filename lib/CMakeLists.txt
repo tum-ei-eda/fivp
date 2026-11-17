@@ -8,6 +8,16 @@ cmake_minimum_required(VERSION 3.15 FATAL_ERROR)
 if(NOT TARGET ETISS)
     find_package(ETISS)
     if(NOT TARGET ETISS::etiss)
+        # The pinned ETISS-SC callback returns exceptions, including CPUFINISHED.
+        # Configure ETISS's ABI before its own default (OFF) is introduced.
+        option(ETISS_ENABLE_SYNCTIME_EXCEPTIONS
+            "Enable exception-returning syncTime callbacks required by ETISS-SC." ON)
+        if(NOT ETISS_ENABLE_SYNCTIME_EXCEPTIONS)
+            message(FATAL_ERROR
+                "FIVP's pinned ETISS-SC requires ETISS_ENABLE_SYNCTIME_EXCEPTIONS=ON. "
+                "Reconfigure with -DETISS_ENABLE_SYNCTIME_EXCEPTIONS=ON; "
+                "the OFF setting makes ETISS's syncTime callback incompatible.")
+        endif()
         # These headers are also used by ETISS-SC/SCC's exported targets.
         set(FMT_INSTALL ON CACHE BOOL "Generate install/export targets for fmt." FORCE)
         fivp_dependency_path(etiss FIVP_ETISS_SOURCE_DIR)

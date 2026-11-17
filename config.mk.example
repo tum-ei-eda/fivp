@@ -19,6 +19,7 @@
 # MODE = rtl
 # BUILD_TYPE = Release
 # BUILD_DIR = build/$(VP)-$(MODE)
+# Optional: override make -jN; without either setting, the default is two jobs.
 # JOBS = 2
 # PYTHON = .venv/bin/python
 
