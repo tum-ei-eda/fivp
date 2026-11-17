@@ -32,8 +32,17 @@ class TransMuxer : public fivp::CpuMultiplexerBehavior, public fivp::CpuMultiple
     };
     std::array<std::deque<Response>, 4> reference_responses_;
     sc_core::sc_event response_available_;
+    sc_core::sc_event clock_mode_changed_;
     const std::list<std::string> isa_regs_{};
     void start_direct_rtl();
+    void start_checkpoint_rtl();
+    std::shared_ptr<fivp::SwitchSystemAddressCallback> switch_system_;
+    bool peripheral_access_seen_ = false;
+    void save_checkpoint(const std::filesystem::path &path);
+    bool restore_checkpoint(const std::filesystem::path &path, bool reference_only);
+    std::vector<uint64_t> current_interface_state() const;
+    std::vector<uint64_t> checkpoint_interface_state(const std::filesystem::path &path) const;
+
     void transport_faulty(tlm::tlm_generic_payload &gp, sc_core::sc_time &delay, unsigned channel);
     void replay_reference(tlm::tlm_generic_payload &gp, sc_core::sc_time &delay, unsigned channel);
     std::vector<unsigned> get_CSRs() const override
@@ -59,6 +68,10 @@ class TransMuxer : public fivp::CpuMultiplexerBehavior, public fivp::CpuMultiple
   public:
     TransMuxer(sc_module_name name, etiss_sc::CPUParams &&params, fivp::FIVPCore const &core);
     const std::list<std::string> &get_isa_regs() const override { return isa_regs_; }
+    void register_switch_system(std::shared_ptr<fivp::SwitchSystemAddressCallback> callback) override
+    {
+        switch_system_ = std::move(callback);
+    }
     void setupDMI(uint64_t addr) override;
     void setup() override;
     void log_core_flags(fivp::CPUStructBase const *core) const override;
@@ -73,6 +86,12 @@ class TransMuxer : public fivp::CpuMultiplexerBehavior, public fivp::CpuMultiple
     void advance_simulation() override;
     void advance_simulation_pos_edge() override;
     MuxEvent_type do_test_converge() override;
+    MuxEvent_type do_checkpoint_restore_object_maskcheck_converge() override;
+    int do_restore_refcore_from_checkpoint(const std::filesystem::path &path) override;
+    int memcmp_sim_vs_checkpoint(const std::filesystem::path &path) const override;
+    std::vector<vrtlfi::td::UniqueElementTriplet> generate_system_hashes() const override;
+    void register_checkpoint_hash(uint64_t cycle);
+    void prepare_finish_rtl() override;
     MuxEvent_type prepare_finish_iss() override;
     bool get_direct_mem_ptr_instr(tlm::tlm_generic_payload &gp, tlm::tlm_dmi &dmi);
     bool get_direct_mem_ptr_data(tlm::tlm_generic_payload &gp, tlm::tlm_dmi &dmi);

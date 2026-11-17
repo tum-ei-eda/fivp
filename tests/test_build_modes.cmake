@@ -141,7 +141,7 @@ function(expect_failure mode vp diagnostic)
     endif()
 endfunction()
 
-# Exercise all nine supported pairs, independently of the module's advertised lists.
+# Exercise supported pairs independently of the module's advertised lists.
 foreach(mode IN ITEMS rtl crb crb_cmsk crb_mls crb_cdif_feec)
     expect_success("${mode}" cv32e40p)
 endforeach()
@@ -149,6 +149,9 @@ expect_success(rtl cv32e40s)
 expect_success(crb cv32e40s)
 expect_success(rtl cva6)
 expect_success(rtl uquintus)
+foreach(mode IN ITEMS crb crb_cmsk crb_cdif_feec)
+    expect_success("${mode}" uquintus)
+endforeach()
 
 # Matching legacy cache entries are harmless, including CMake's boolean spellings.
 expect_success(rtl cv32e40p -DFORCE_RTL:BOOL=TRUE -DSYS_DIFF:BOOL=FALSE
@@ -178,8 +181,8 @@ expect_failure(crb_mls cv32e40p "fixes FORCE_RTL=OFF" -DFORCE_RTL:BOOL=ON)
 
 foreach(mode IN ITEMS crb crb_cmsk crb_mls crb_cdif_feec)
     expect_failure("${mode}" cva6 "VP=cva6 supports MODE=rtl only")
-    expect_failure("${mode}" uquintus "VP=uquintus supports MODE=rtl only")
 endforeach()
+expect_failure(crb_mls uquintus "VP=uquintus does not support MODE=crb_mls")
 foreach(mode IN ITEMS crb_cmsk crb_mls crb_cdif_feec)
     expect_failure("${mode}" cv32e40s "VP=cv32e40s supports MODE=rtl or crb only")
 endforeach()

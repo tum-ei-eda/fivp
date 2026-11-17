@@ -21,7 +21,7 @@ Select a profile with `make MODE=NAME` (or `-DMODE=NAME` when configuring CMake 
 | `cv32e40p` | All five build profiles; see the MLS runtime limitation below. |
 | `cv32e40s` | `rtl`, `crb`. Checkpoint restore is supported; checkpoint masking and system differentials are unavailable. |
 | `cva6` | `rtl`. Checkpoint and ISS migration profiles are unavailable. |
-| `uquintus` | `rtl`. RV32IM/Zicsr with the Dadda MAC multiplier, optional native SACC and XIF/Zfinx disabled; checkpoint and ISS migration profiles are unavailable. |
+| `uquintus` | `rtl`, `crb`, `crb_cmsk`, `crb_cdif_feec`. RV32IM/Zicsr with the Dadda MAC multiplier, optional native SACC and XIF/Zfinx disabled. MLS/ISS migration is unavailable. See the [checkpoint and equivalence scope](uquintus.md#scope). |
 
 Unsupported core/profile combinations fail during CMake configuration. Runtime `--mode RTL` selects the fault-injection execution level; it is distinct from the build-time `MODE`. MLS starts from an RTL checkpoint and switches to ISS only after injection when the remaining fault state can be represented architecturally. Standalone `--mode ISS` is unavailable.
 
@@ -58,7 +58,7 @@ mpirun --use-hwthread-cpus python3 scripts/run_campaign.py \
 python3 scripts/analyze_campaign.py build/campaigns/crb_cdif_feec/campaign.hdf5
 ```
 
-Select the corresponding executable and output directory for another profile. Name the campaign's immediate parent directory after its profile, as above, so the analysis tools label it correctly. Include `--enable_dhash` for `crb_cmsk` and `crb_cdif_feec`; omit it for `rtl`, `crb` and `crb_mls`. The checkpoint campaign tools apply to CV32E40P and CV32E40S; use the [CVA6 direct-RTL fixtures](../tests/cva6/README.md) and [Uquintus direct-RTL fixtures](../tests/uquintus/README.md) for those cores.
+Select the corresponding executable and output directory for another profile. Name the campaign's immediate parent directory after its profile, as above, so the analysis tools label it correctly. Include `--enable_dhash` for `crb_cmsk` and `crb_cdif_feec`; omit it for `rtl`, `crb` and `crb_mls`. The checkpoint campaign tools apply to CV32E40P, CV32E40S and Uquintus within their supported profiles. CVA6 uses the [direct-RTL fixtures](../tests/cva6/README.md). Validate the selected Uquintus configuration using its [native fixtures](../tests/uquintus/README.md) before preparing workload references.
 
 Reference generation explicitly uses `--boot CHECKPOINT --converge NONE`, including when preparing a campaign for an RTL baseline executable. Experiment commands inherit the executable's profile defaults, so baseline experiments still start with `--boot NONE`. Existing campaign `fargs`, supplied through `--fivp_add_args`, can explicitly override runtime arguments for diagnostics. Inspect those stored arguments when reusing a campaign with another executable.
 

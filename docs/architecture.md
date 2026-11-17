@@ -107,8 +107,9 @@ external interrupt; the CLINT supplies machine software and timer interrupts.
 Each core adapter connects the supported interrupt inputs to its RTL model.
 
 ETISS also provides platform infrastructure. Its presence does not imply that
-every core supports ISS execution or switching: CVA6 and Uquintus currently use
-direct RTL execution with a dormant ISS object. Checkpoint, convergence and
+every core supports ISS execution or switching: CVA6 and Uquintus use
+RTL execution with a dormant ISS object. Uquintus drives the shared checkpoint
+lifecycle from a SystemC thread without starting ETISS execution. Checkpoint, convergence and
 mixed-level support depend on the core and [build profile](build-configurations.md).
 
 ## Runtime and results

@@ -30,7 +30,7 @@ make test VP=cv32e40p MODE=rtl BUILD_TYPE=RelWithDebInfo JOBS=2
 
 Choose parallelism to fit available memory. Use separate build directories for different cores, compile-time modes and RTL extension settings, and rerun CMake after changing source lists or the repository layout. The Makefile reconfigures automatically before each build. The TCP regression uses a fixed localhost port and temporary filename; run it serially across build directories as described in the test guide.
 
-The public build profiles are `rtl`, `crb`, `crb_cmsk`, `crb_mls`, and `crb_cdif_feec`, as defined in the [build configuration guide](build-configurations.md). CV32E40P can build all five; the guide records the current MLS runtime limitation. CV32E40S supports `rtl` and `crb`; CVA6 and Uquintus support `rtl`. Keep profile defaults, core validation, campaign arguments and documentation consistent when changing these contracts. New experimental combinations need an explicit scope and validation before becoming public profiles.
+The public build profiles are `rtl`, `crb`, `crb_cmsk`, `crb_mls`, and `crb_cdif_feec`, as defined in the [build configuration guide](build-configurations.md). CV32E40P can build all five; the guide records the current MLS runtime limitation. CV32E40S supports `rtl` and `crb`; CVA6 supports `rtl`; Uquintus supports all except `crb_mls`. Keep profile defaults, core validation, campaign arguments and documentation consistent when changing these contracts. New experimental combinations need an explicit scope and validation before becoming public profiles.
 
 Uquintus uses RV32IM with Zicsr, the Dadda MAC multiplier, iterative division
 with unroll factor 8, and XIF disabled. Its optional native SACC extension is

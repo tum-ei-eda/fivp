@@ -169,7 +169,7 @@ Keep the selected Python development library and Boost.Python versions matched.
 
 ## Usage
 
-The five build profiles follow the configurations evaluated in DATE 2025: RTL baseline, checkpoint restore boot (CRB), CRB with checkpoint masking (CMSK), CRB with mixed-level simulation (MLS), and CRB with checkpoint differentials and fault-effect equivalence checks (CDIF+FEEC). CV32E40P can build all five, CV32E40S supports `rtl` and `crb`, and CVA6 and Uquintus support `rtl`. MLS native validation currently encounters an ETISS CSR-interface incompatibility during switch-up. See the [build configuration guide](docs/build-configurations.md) for this limitation, the profile table, campaign setup and migration from retired mode names.
+The five build profiles follow the configurations evaluated in DATE 2025: RTL baseline, checkpoint restore boot (CRB), CRB with checkpoint masking (CMSK), CRB with mixed-level simulation (MLS), and CRB with checkpoint differentials and fault-effect equivalence checks (CDIF+FEEC). CV32E40P can build all five, CV32E40S supports `rtl` and `crb`, CVA6 supports `rtl`, and Uquintus supports all except MLS. MLS native validation currently encounters an ETISS CSR-interface incompatibility during switch-up. See the [build configuration guide](docs/build-configurations.md) for this limitation, the profile table, campaign setup and migration from retired mode names.
 
 Each executable supplies its profile's default `--boot` and `--converge` values. Runtime `--mode RTL` selects the injection level and is distinct from build-time `MODE`; standalone `--mode ISS` is unavailable. Explicit runtime arguments remain available for diagnostics. In particular, `--converge NONE` does not disable compiled cooldown stages; use `--force_rtl` when a diagnostic run must bypass them.
 
@@ -205,12 +205,12 @@ cd fivp
 build/{VP}-{MODE}/fivp-{VP} [--help] --vp ini/{VP}/vp.ini --etiss ini/{VP}/etiss.ini --elfs <path/to/elf/file> --pf ini/{VP}/vrtl.ini --mode RTL [--faults ini/{VP}/fi.ini --out <path/to/output/dir>]
 ```
 
-Uquintus provides direct RTL execution and fault injection for RV32IM/Zicsr,
+Uquintus provides direct RTL execution, checkpoint restore, CMSK and CDIF+FEEC for RV32IM/Zicsr,
 using the Dadda MAC multiplier and iterative divider. Native SACC is optional;
 Zfinx and XIF remain disabled. See the [Uquintus guide](docs/uquintus.md) for the
-build options, memory layout and native validation. Its checkpoint and ISS
-migration modes are unavailable; the checkpoint campaign preparation script
-does not support this core yet.
+build options, memory layout, checkpoint scope and native validation. Its
+checkpoint profiles use the shared campaign preparation and MPI launchers;
+ISS migration remains unavailable.
 
 ### Script based usage:
 

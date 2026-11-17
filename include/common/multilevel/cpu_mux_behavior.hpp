@@ -124,6 +124,9 @@ class CpuMultiplexerBehavior
 
     mro_id_t lookup_mro_id_;
 
+    // RTL-only backends may drive the shared lifecycle without executing ETISS.
+    virtual void register_switch_system(std::shared_ptr<SwitchSystemAddressCallback>) {}
+
     virtual void forward_clk() = 0;
     virtual void forward_rst() = 0;
     virtual void handle_boot() {}; /// not needed for all types of Mux

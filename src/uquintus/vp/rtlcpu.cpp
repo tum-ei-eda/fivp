@@ -73,3 +73,45 @@ void RTLCPU::bindIRQ(size_t id, sc_signal<bool> &irq) const
         break;
     }
 }
+
+std::vector<uint64_t> RTLCPU::interface_state() const
+{
+    std::vector<uint64_t> values;
+    for (const auto *bridge : { &instr_bridge_, &data_bridge_ })
+    {
+        const auto state = bridge->snapshot();
+        values.insert(values.end(), state.begin(), state.end());
+    }
+    for (const auto *bus : { &instr_signals_, &data_signals_ })
+    {
+        values.insert(values.end(),
+                      { static_cast<uint64_t>(bus->req.read()), static_cast<uint64_t>(bus->we.read()),
+                        bus->addr.read().to_uint(), bus->wdata.read().to_uint(), bus->be.read().to_uint() });
+    }
+    return values;
+}
+
+void RTLCPU::restore_interface(const std::vector<uint64_t> &values)
+{
+    if (values.size() != 18)
+        throw std::runtime_error("Invalid Uquintus interface checkpoint size");
+    size_t index = 0;
+    for (auto *bridge : { &instr_bridge_, &data_bridge_ })
+    {
+        UquintusMemoryBridge::State state{};
+        std::copy_n(values.begin() + index, state.size(), state.begin());
+        bridge->restore(state);
+        index += state.size();
+    }
+    for (auto *bus : { &instr_signals_, &data_signals_ })
+    {
+        if (values[index] > 1 || values[index + 1] > 1 || values[index + 2] > UINT32_MAX ||
+            values[index + 3] > UINT32_MAX || values[index + 4] > 15)
+            throw std::runtime_error("Invalid Uquintus request checkpoint");
+        bus->req.write(values[index++]);
+        bus->we.write(values[index++]);
+        bus->addr.write(values[index++]);
+        bus->wdata.write(values[index++]);
+        bus->be.write(values[index++]);
+    }
+}

@@ -18,24 +18,31 @@ TransMuxer::TransMuxer(sc_module_name name_, etiss_sc::CPUParams &&params, fivp:
     , vrtl_ref_core_(
           fivp::util::concat(PP_TO_STR(FIVP_SOC_NAME), ".cpu.reference_cpu.vRTLmod.", PP_TO_STR(FIVP_RTL_TOP_NAME)))
 {
-    if (core.frontend().get_boot_mode() != +Boot_type::NONE)
-        XREPORT_FATAL(
-            "Uquintus supports direct RTL boot (NONE); checkpoint restore and ISS fast-forward require validated "
-            "pipeline/bus restoration");
-    if (core.frontend().get_converge_mode() != +Converge_type::NONE)
-        XREPORT_FATAL(
-            "Uquintus supports RTL completion (converge NONE); mask convergence and ISS switch-up are not validated");
+    if (core.frontend().get_boot_mode() == +Boot_type::FAST_FORWARD_ISS ||
+        core.frontend().get_converge_mode() == +Converge_type::TEST_SWITCHUP)
+        XREPORT_FATAL("Uquintus supports RTL/checkpoint boot and masking; ISS migration is unavailable");
+    if (core.frontend().get_boot_mode() == +Boot_type::NONE &&
+        core.frontend().get_converge_mode() != +Converge_type::NONE)
+        XREPORT_FATAL("Uquintus checkpoint masking requires CHECKPOINT boot");
     add_cpu<RTLCPU, rtl_signals_t>(FAULTY_RTL_CPU_NAME,
                                    etiss_sc::make_cpu_params_struct(cpu_params_, FAULTY_RTL_CPU_NAME), core);
     add_cpu<RTLCPU, rtl_signals_t>(REFERENCE_RTL_CPU_NAME,
                                    etiss_sc::make_cpu_params_struct(cpu_params_, REFERENCE_RTL_CPU_NAME), core);
     add_cpu<ISSCPU, iss_signals_t>(ISS_CPU_NAME, etiss_sc::make_cpu_params_struct(cpu_params_, ISS_CPU_NAME), core);
-    switch_status_ = SwitchStatus::test_active;
+    switch_status_ = core.frontend().get_boot_mode() == +Boot_type::CHECKPOINT ? SwitchStatus::fast_forward_checkpoint
+                                                                               : SwitchStatus::test_active;
     SC_METHOD(forward_clk);
-    sensitive << clk_i_;
+    sensitive << clk_i_ << clock_mode_changed_;
     SC_METHOD(forward_rst);
     sensitive << rst_i_;
-    SC_THREAD(start_direct_rtl);
+    if (core.frontend().get_boot_mode() == +Boot_type::CHECKPOINT)
+    {
+        SC_THREAD(start_checkpoint_rtl);
+    }
+    else
+    {
+        SC_THREAD(start_direct_rtl);
+    }
 }
 
 void TransMuxer::start_direct_rtl()
@@ -89,9 +96,10 @@ bool TransMuxer::get_direct_mem_ptr_data(tlm::tlm_generic_payload &, tlm::tlm_dm
 
 void TransMuxer::forward_clk()
 {
+    if (switch_status_ == SwitchStatus::fast_forward_checkpoint)
+        return;
     get_faulty_signals().clk_.write(clk_i_.read());
-    if (switch_status_ != SwitchStatus::converge_rtl)
-        get_reference_signals().clk_.write(clk_i_.read());
+    get_reference_signals().clk_.write(switch_status_ != SwitchStatus::converge_rtl && clk_i_.read());
 }
 void TransMuxer::forward_rst()
 {
@@ -113,10 +121,20 @@ void TransMuxer::log_core_flags(fivp::CPUStructBase const *core) const
 void TransMuxer::transport_faulty(tlm::tlm_generic_payload &gp, sc_time &delay, unsigned channel)
 {
     const auto address = gp.get_address();
+    const auto &memory = fivpcore_.getMem()->params_;
+    if (address < memory.base_addr_ || address - memory.base_addr_ >= memory.size_ ||
+        gp.get_data_length() > memory.size_ - (address - memory.base_addr_))
+        peripheral_access_seen_ = true;
     if (channel == 0)
         (*instr_sock_i_)->b_transport(gp, delay);
     else
         (*data_sock_i_)->b_transport(gp, delay);
+#if defined(DHASH_ENABLED) && defined(DYNAMIC_SYSHASH_ENABLED)
+    syshash_combine_transaction(gp);
+#endif
+#if defined(SYS_DIFF)
+    trace_def_address(gp);
+#endif
     if (switch_status_ == SwitchStatus::converge_rtl || !systeminterface_faulty_and_reference_aligned_)
         return;
     Response response{ address, gp.get_command(),         gp.get_streaming_width(), {},
@@ -220,11 +238,6 @@ void TransMuxer::advance_simulation_pos_edge()
 {
     wait_event_syncedfivp(clk_i_.posedge_event());
 }
-MuxEvent_type TransMuxer::do_test_converge()
-{
-    fivpcore_.set_simulation_event_flag(SimulationEventFlags::FINISHED_RTL);
-    return MuxEvent_type::CONVERGE_RTL;
-}
 MuxEvent_type TransMuxer::do_switch_down()
 {
     return MuxEvent_type::MUX_SWITCH_ERROR;
@@ -234,19 +247,38 @@ MuxEvent_type TransMuxer::prepare_finish_iss()
     return MuxEvent_type::CONVERGE_ERROR;
 }
 
-MuxEvent_type TransMuxer::do_construct_cros(const std::list<unsigned long> &)
+void TransMuxer::prepare_finish_rtl()
 {
-    XREPORT_FATAL("Uquintus checkpoint construction requires validated pipeline/bus serialization");
-    return MuxEvent_type::MUX_SWITCH_ERROR;
+    CpuMultiplexerBehavior::prepare_finish_rtl();
+    clock_mode_changed_.notify(SC_ZERO_TIME);
+    for (auto &responses : reference_responses_)
+        responses.clear();
+    response_available_.notify(SC_ZERO_TIME);
 }
-MuxEvent_type TransMuxer::do_switch_down_checkpoint(fivp::uid_entry_t)
+
+void TransMuxer::start_checkpoint_rtl()
 {
-    XREPORT_FATAL("Uquintus checkpoint restore requires validated pipeline/bus restoration");
-    return MuxEvent_type::MUX_SWITCH_ERROR;
+    if (!switch_system_)
+    {
+        fivpcore_.mux_event_notify(MuxEvent_type::MUX_SWITCH_ERROR);
+        return;
+    }
+    if (!fivpcore_.frontend().get_reference_run_active())
+    {
+        const std::filesystem::path path(fivpcore_.frontend().get_cro_path());
+        // An explicitly requested checkpoint must never silently become a cold
+        // boot when the generic CRO selector sees a missing legacy file.
+        if (!std::filesystem::exists(path / "pc.bin") && switch_system_->switch_uid_.uid_ == 0)
+        {
+            fivp::util::logging::LOG_ERROR("Explicit Uquintus checkpoint is incomplete: ", path.string());
+            fivpcore_.set_simulation_event_flag(SimulationEventFlags::ERROR_CHECKPOINT_RESTORE_UNKNOWN);
+            fivpcore_.mux_event_notify(MuxEvent_type::MUX_SWITCH_ERROR);
+            return;
+        }
+    }
+    // Invoke the same boot/injection/convergence lifecycle as the ETISS coroutine.
+    // The ISS remains dormant and cannot consume instructions or peripheral reads.
+    switch_system_->occurence_ = 0;
+    fivp::SwitchSystemRoutine lifecycle(*this, switch_system_, fivpcore_);
+    lifecycle.execute();
 }
-#if defined(SYS_DIFF)
-std::vector<vrtlfi::td::UniqueElementTriplet> TransMuxer::generate_system_diff(const std::filesystem::path &)
-{
-    throw std::runtime_error("Uquintus system diff requires validated checkpoint restoration");
-}
-#endif

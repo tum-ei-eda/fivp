@@ -246,6 +246,7 @@ int FaultInjector<vRTLmod_API_t, vRTLmod_diffAPI_t>::init(etiss_sc::CPU &iss_cpu
 
     auto setup_coroutine = [&](std::shared_ptr<fivp::SwitchSystemAddressCallback> switch_system) -> void
     {
+        mux_bhv.register_switch_system(switch_system);
         auto switch_system_coroutine = std::make_shared<fivp::SwitchSystemRoutine>(mux_bhv, switch_system, fivpcore_);
         iss_cpu.get_core()->addPlugin(std::move(switch_system)); // this adds the TranslationPlugin (Instruction
                                                                  // accurate with sparse callbacks on switch address)

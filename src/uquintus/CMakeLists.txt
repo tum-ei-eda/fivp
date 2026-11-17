@@ -5,6 +5,8 @@ set(ADD_SOURCES_${VP}
     ${ADD_SOURCES_${VP}}
     ${CMAKE_CURRENT_SOURCE_DIR}/vp/rtlcpu.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/vp/transmuxer.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/vp/transmuxer_checkpoint.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/vp/transmuxer_feec.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/pf/plugin/rtltrace.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/pf/plugin/runtime.cpp
     PARENT_SCOPE

@@ -52,6 +52,8 @@ class RTLCPU final : public etiss_sc::CPUBase
     void setup(fivp::mux_rtlcpu_ports_t<N_IRQ_LINES, N_BOOT_ADDR_BITS> &signals,
                fivp::mux_cpu_sockets_t<TransMuxer> &sockets);
     void bindIRQ(size_t id, sc_signal<bool> &irq) const override;
+    std::vector<uint64_t> interface_state() const;
+    void restore_interface(const std::vector<uint64_t> &state);
 };
 
 #endif

@@ -6,11 +6,14 @@ been exercised in that way; its implementation remains experimental. Interface
 and native recovery regressions exercise specific fixtures and restore points;
 they do not establish equivalent maturity or general checkpoint coverage.
 
-The cores share the checkpoint restore lifecycle and payload codec. S adds its
+P and S share the checkpoint restore lifecycle and payload codec. S adds its
 protected OBI sideband signals in a versioned record; P retains its original
 format. Their checkpoint creation loops retain their existing edge timing.
 Checkpoint selection, warmup and fault injection are unchanged. CVA6 checkpoint
 support is not implemented.
+
+Uquintus uses the shared lifecycle with its own versioned bus-state format,
+described [below](#uquintus).
 
 ## Creation timing
 
@@ -128,3 +131,42 @@ within each port. Its negative controls reject the old record format and expose
 zeroed OBI sidebands. Longer memory delays can already fail in uninterrupted
 execution; suspended bridge transaction/delay state is not serialized. The
 sideband fix does not establish recovery for arbitrary in-flight TLM operations.
+
+## Uquintus
+
+Uquintus supports checkpoint restart (`crb`), masking (`crb_cmsk`) and
+checkpoint differential equivalence (`crb_cdif_feec`). Its dormant ISS does not
+drive execution: the adapter runs the shared boot, warmup, injection and
+convergence lifecycle from a SystemC thread. ISS migration remains unsupported.
+
+Creation records both RTL replicas, all RAM, response replay queues and both
+memory bridges on a falling edge after five settling deltas. The bridge state
+distinguishes idle, delayed response and response-valid phases. A transaction
+has already reached its target before entering either response phase, so
+restore preserves its response and remaining delay without repeating the
+access. Capturing a still-suspended blocking target call is rejected.
+
+`checkpoint.meta` and `referenceRTL_if.bin` use a versioned little-endian
+64-bit-word format. Metadata records RAM base/size, simulation time/cycle,
+boot address, RAM access delay and clock period. Restore rejects mismatched
+platforms and malformed interface records. The model files use Verilator's
+serialization format; generate new checkpoints after changing the model or
+its build configuration. RAM remains a raw byte image.
+
+CMSK requires equal RTL state, RAM and normalized bridge state at the same
+checkpoint boundary. Dhash hashes the corresponding differences with the
+checkpoint cycle and uses the shared server protocol and retained diff
+database. Reference generation seeds the database with zero differences.
+Convergence never resumes the ISS.
+
+Peripheral state is not serialized. A reference cannot create further
+checkpoints after a non-RAM access, and an injected run with such an access
+falls back to ordinary RTL completion. This restriction prevents equivalence
+reuse from hiding external effects. Use separate checkpoint and Dhash
+databases for each workload, model and platform configuration.
+
+The [native regression](../tests/uquintus/README.md#checkpoint-and-equivalence-regression)
+compares uninterrupted and restored runs, including final architectural state,
+RAM and ordered committed stores. It also exercises masking and reuse of a
+prior injected outcome through Dhash. These bounded fixtures do not establish
+general peripheral checkpointing or correctness for every fault target.

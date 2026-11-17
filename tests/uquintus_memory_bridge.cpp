@@ -133,6 +133,58 @@ struct Bench : sc_module
         resetn.write(true);
         latency = SC_ZERO_TIME;
         assert(transfer(false, 0, 15) == word);
+        // Capture a store after its side effect but before its delayed response.
+        // Restoring the bridge must preserve the outstanding reply without
+        // issuing another store (or repeating a peripheral side effect).
+        latency = sc_time(25, SC_NS);
+        wait(clk.negedge_event());
+        bus.req.write(true);
+        bus.we.write(true);
+        bus.wdata.write(0x12345678);
+        bus.be.write(15);
+        settle();
+        wait(clk.posedge_event());
+        settle();
+        const auto committed = transactions;
+        assert(word == 0x12345678);
+        wait(5, SC_NS);
+        auto checkpoint = bridge.snapshot();
+        assert(checkpoint[0] == 1 && checkpoint[3] == sc_time(20, SC_NS).value());
+        resetn.write(false);
+        bus.req.write(false);
+        settle();
+        wait(30, SC_NS);
+        resetn.write(true);
+        bridge.restore(checkpoint);
+        settle();
+        assert(!bus.rvalid.read() && transactions == committed);
+        wait(19, SC_NS);
+        settle();
+        assert(!bus.rvalid.read());
+        wait(1, SC_NS);
+        settle();
+        assert(bus.rvalid.read() && transactions == committed && word == 0x12345678);
+        auto response = bridge.snapshot();
+        assert(response[0] == 2);
+        resetn.write(false);
+        settle();
+        resetn.write(true);
+        bridge.restore(response);
+        settle();
+        assert(bus.rvalid.read() && transactions == committed);
+        wait(clk.posedge_event());
+        settle();
+        assert(!bus.rvalid.read() && transactions == committed);
+        bool rejected = false;
+        try
+        {
+            bridge.restore({ 3, 0, 0, 0 });
+        }
+        catch (const std::runtime_error &)
+        {
+            rejected = true;
+        }
+        assert(rejected);
         finished = true;
         sc_stop();
     }

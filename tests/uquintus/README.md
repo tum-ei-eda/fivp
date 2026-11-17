@@ -107,8 +107,53 @@ failure or exceeded limit makes the runner return nonzero. Baseline cases keep
 their 2,000-cycle bound, new M/SACC cases allow 10,000 cycles, and the prearm
 negative control keeps its 10-cycle bound.
 
-These are direct RTL and fault-injection checks. Checkpoint restoration,
-ISS/RTL switching, and XIF accelerators are outside these profiles.
+These are direct RTL and fault-injection checks. The separate checkpoint
+regression below exercises acceleration. ISS/RTL switching and XIF
+accelerators remain outside both suites.
+
+## Checkpoint and equivalence regression
+
+Build `MODE=crb_cdif_feec`, then run the bounded checkpoint fixtures:
+
+```sh
+python3 tests/uquintus/checkpoint.py \
+  --binary build/uquintus-feec/fivp-uquintus \
+  --dhash-server build/uquintus-feec/src/common/dhash_server \
+  --model-api build/uquintus-feec/vrtl/uquintus/obj_dir/vrtlmod/Vuquintus_vrtlmodapi.cpp \
+  --output build/uquintus-feec/tests/checkpoints
+```
+
+For a build with native SACC enabled, pass `--sacc on`. This replaces the
+128-instruction prefix with `nz.sacc.i` updates and requires the accumulator to
+finish at exactly 128, while exercising the same checkpoint and equivalence
+checks. The default `--sacc off` uses ordinary instructions.
+
+This command executes small fixtures, not a benchmark fault campaign. Use a
+new output directory and Python with `h5py`. Each simulation has wall-time,
+CPU-time and output-size limits. The runner starts a private Dhash server for
+each fixture and retains logs, checkpoints, differences and HDF5 results.
+
+The fixtures cover persistent and subsequently overwritten CSR faults at zero
+and 25 ns RAM delay, including a fault that disappears from RTL state after
+corrupting RAM. Uninterrupted and checkpoint-restored executions must
+agree on architectural state, full-RAM hashes, final cycle and ordered
+committed stores. A masked fault must converge to the reference. Repeating a
+persistent fault must hit the earlier validated experiment through Dhash;
+changing the flipped bit must not reuse that result. Missing, truncated and
+incompatible checkpoint images must fail cleanly. The independent
+`uquintus_memory_bridge` CTest also checks restoring pending responses without
+repeating an already committed transaction.
+
+A further fixture commits a corrupted value to RAM, then restores the CSR and
+temporary registers. Retained checkpoint differences must show RAM corruption
+after the RTL state has reconverged, and masking must remain unsuccessful.
+Missing replay images or metadata, truncated RAM, trailing interface data and
+mismatched platform metadata must all produce a clean restoration error.
+
+These tests cover specific state and timing boundaries. They do not establish
+general peripheral serialization, every injection target or whole-workload
+fault coverage. See the [checkpoint guide](../../docs/checkpoint-orchestration.md#uquintus)
+for the supported state and fallback behavior.
 
 
 ## ELF loading bounds

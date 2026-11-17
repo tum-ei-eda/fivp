@@ -123,13 +123,30 @@ state, committed memory effects and injection completion.
 
 ## Scope
 
-Only `MODE=rtl`, `--boot NONE` and `--converge NONE` are supported. Checkpoint
-creation/restore, convergence acceleration and ISS migration are rejected.
-Only startup reset is validated; resetting the core during an outstanding
-blocking transport is not supported. Checkpoint and migration modes need
-validation of Uquintus pipeline and outstanding bus state before
-they can be enabled. The existing `prepare_campaign.py` forces checkpoint
-generation and therefore cannot prepare Uquintus campaigns yet.
+Supported build modes are `rtl`, `crb`, `crb_cmsk` and `crb_cdif_feec`.
+Use `crb_cdif_feec` for checkpoint restart, masking and Dhash fault-effect
+equivalence checks. `prepare_campaign.py` and the shared FIVP launchers can
+create checkpoint references and run these experiments. `crb_mls` and ISS
+migration remain unsupported; ETISS does not execute the workload.
+
+Checkpoints capture both RTL replicas, RAM, response replay queues and the
+instruction/data bridges at one settled falling edge. Accepted transactions
+retain their response and remaining delay, so restoring a pending store does
+not issue it again. The [checkpoint guide](checkpoint-orchestration.md#uquintus)
+describes the format and validation limits.
+
+CMSK compares RTL state, all RAM and normalized bridge state against a reference
+checkpoint. Dhash stores their differences using the shared server protocol;
+diff retention remains enabled by default. An equivalence hit refers to an
+earlier experiment's outcome, not a newly completed execution. Preserve the
+reference, Dhash database and HDF5 experiment results together. Keep databases
+separate for each workload, binary, RTL model and platform configuration.
+
+Peripheral state is not serialized: checkpoint creation rejects a reference
+after a non-RAM transaction, and an injected run falls back to RTL completion
+after such an access. This avoids declaring equivalent executions with
+unrecorded I/O effects. Startup reset and annotated RAM response delays are
+covered; reset during a suspended blocking target call is not supported.
 
 Register snapshots read real RTL GPRs and implemented CSRs through DPI; they
 are observations, not a validated state-restore interface. Pipeline traces
