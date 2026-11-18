@@ -5,6 +5,7 @@
 #include "proxyfabric.hpp"
 #include "util/utility.hpp"
 #include <algorithm>
+#include <charconv>
 #include <sstream>
 #include <stdexcept>
 
@@ -36,6 +37,28 @@ RTLTrace::RTLTrace(sc_core::sc_module_name name, pf::ProxyFabric const *pf, cons
             const auto end = pf::util::lexical_cast<uint64_t>(interval[1]);
             ranges_.emplace_back(std::min(start, end), std::max(start, end));
         }
+    const auto parse_pc = [](const std::string &value)
+    {
+        const char *begin = value.data(), *end = begin + value.size();
+        const bool hex = value.size() > 2 && value[0] == '0' && (value[1] == 'x' || value[1] == 'X');
+        if (hex)
+            begin += 2;
+        uint32_t pc{};
+        const auto result = std::from_chars(begin, end, pc, hex ? 16 : 10);
+        if (result.ec != std::errc{} || result.ptr != end)
+            throw std::invalid_argument("Uquintus pc_ranges requires unsigned 32-bit decimal or hexadecimal PCs");
+        return pc;
+    };
+    const std::string pc_ranges = settings.get(std::string("pc_ranges"));
+    if (!pc_ranges.empty())
+        for (const auto &range : vrtlfi::util::split_inistring(pc_ranges, ";"))
+        {
+            const auto interval = vrtlfi::util::split_inistring(range, ":");
+            if (interval.size() != 2)
+                throw std::invalid_argument("Uquintus pc_ranges requires start:end pairs");
+            const auto start = parse_pc(interval[0]), end = parse_pc(interval[1]);
+            pc_ranges_.emplace_back(std::min(start, end), std::max(start, end));
+        }
     if (Plugin::logger_)
         Plugin::logger_->set_header("clock_cycle,if_pc,if_data,id_pc,id_data,ex_pc,ex_data,mem_pc,mem_data,"
                                     "wb_pc,wb_data,trap_pc,trap_cause,trap_tval,event_flags,privilege\n");
@@ -51,18 +74,25 @@ RTLTrace::RTLTrace(sc_core::sc_module_name name, pf::ProxyFabric const *pf, cons
 void RTLTrace::sample()
 {
     const auto cycle = pf_->get_time();
-    if (std::none_of(ranges_.begin(), ranges_.end(),
-                     [cycle](const auto &range) { return cycle >= range.first && cycle <= range.second; }))
+    if (!has_segments() ||
+        (!ranges_.empty() && std::none_of(ranges_.begin(), ranges_.end(), [cycle](const auto &range)
+                                          { return cycle >= range.first && cycle <= range.second; })))
         return;
     Record row{};
     row.clock_cycle = cycle;
     row.event_flags = reset_.sample() != 0;
+    bool pc_match = pc_ranges_.empty();
     for (unsigned i = 0; i < stages_.size(); ++i)
     {
         row.pc[i] = stages_[i].pc.sample();
         row.data[i] = stages_[i].data.sample();
-        row.event_flags |= uint32_t(stages_[i].valid.sample() != 0) << (i + 1);
+        const bool valid = stages_[i].valid.sample() != 0;
+        row.event_flags |= uint32_t(valid) << (i + 1);
+        pc_match |= valid && std::any_of(pc_ranges_.begin(), pc_ranges_.end(), [pc = row.pc[i]](const auto &range)
+                                         { return pc >= range.first && pc <= range.second; });
     }
+    if (!pc_match)
+        return;
     row.event_flags |= uint32_t(retire_.sample() != 0) << 6;
     row.event_flags |= uint32_t(exception_.sample() != 0) << 7;
     row.event_flags |= uint32_t(trap_.sample() != 0) << 8;

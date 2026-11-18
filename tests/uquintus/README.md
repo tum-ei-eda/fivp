@@ -96,6 +96,20 @@ trap PC/cause/value, privilege, and a 64-bit cycle counter. In `event_flags`, bi
 bit 7 a WB exception, and bit 8 a valid trap. Consult these flags before using
 stage bus values.
 
+For a compact trace of selected instruction addresses, set
+`pipelinetrace0.pc_ranges=0x80000080:0x80000084;0x80000100:0x80000100`
+in the plugin configuration. Decimal or hexadecimal 32-bit endpoints are
+inclusive; reversed pairs are normalized. With only `pc_ranges`, every cycle
+is eligible. If `pipelinetrace0.trace_ranges` is also configured, both filters
+must match. A row is retained when any **valid** IF, ID, EX, MEM or WB stage PC
+matches. Repeated stalled samples and non-retiring valid WB samples are kept;
+invalid stage buses cannot create matches. The CSV and HDF5 fields and capture
+phase are unchanged. With both settings empty, tracing stays disabled.
+
+The `rtltrace_uquintus` CMake target and `fivp::common::rtltrace_uquintus` CTest
+exercise this filtering against the real plugin, including invalid buses,
+stalls, retirement, cycle-range intersection and malformed PC ranges.
+
 `results.json` records the requested profile and CMake SACC setting, source,
 ELF, model API, and executable hashes, exact commands, limits, and outcomes.
 The caller must supply a build matching `--sacc`; the tests exercise that

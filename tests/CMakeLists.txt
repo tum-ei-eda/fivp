@@ -121,12 +121,17 @@ if(BUILD_TESTING)
         set_tests_properties(fivp::common::isscpu_${core} PROPERTIES TIMEOUT 15)
     endforeach()
 
-    # Compare both production CV32 trace adapters against fixed CSV/HDF5 data.
-    foreach(core cv32e40p cv32e40s)
+    # Compare production trace adapters against fixed CSV/HDF5 data.
+    foreach(core cv32e40p cv32e40s uquintus)
         set(target rtltrace_${core})
         string(TOUPPER ${core} core_define)
+        if(core STREQUAL "uquintus")
+            set(trace_test uquintus_rtltrace.cpp)
+        else()
+            set(trace_test rtltrace.cpp)
+        endif()
         add_executable(${target}
-            rtltrace.cpp
+            ${trace_test}
             ${PROJECT_SOURCE_DIR}/src/common/runtime/runtime.cpp
             ${PROJECT_SOURCE_DIR}/src/common/proxyfabric.cpp
             ${PROJECT_SOURCE_DIR}/src/common/plugin/plugin.cpp

@@ -17,7 +17,7 @@ class RTLTrace : public pf::plugin::Plugin, public sc_core::sc_module
     SC_HAS_PROCESS(RTLTrace);
     RTLTrace(sc_core::sc_module_name name, pf::ProxyFabric const *pf, const std::string &module,
              const pf::util::Config &config, std::filesystem::path output_path = "");
-    bool has_segments() const { return !ranges_.empty(); }
+    bool has_segments() const { return !ranges_.empty() || !pc_ranges_.empty(); }
     template <typename Sensitivity>
     void add_sensitivity(Sensitivity &signal)
     {
@@ -43,7 +43,11 @@ class RTLTrace : public pf::plugin::Plugin, public sc_core::sc_module
     class TraceConfig : public PluginConfig
     {
       public:
-        TraceConfig() { set("trace_ranges", ""); }
+        TraceConfig()
+        {
+            set("trace_ranges", "");
+            set("pc_ranges", "");
+        }
     };
     struct Stage
     {
@@ -60,6 +64,7 @@ class RTLTrace : public pf::plugin::Plugin, public sc_core::sc_module
     vrtlfi::pi::Signal<uint8_t> reset_, privilege_, retire_, exception_, trap_;
     vrtlfi::pi::Signal<uint32_t> trap_pc_, trap_cause_, trap_tval_;
     std::vector<std::pair<uint64_t, uint64_t>> ranges_;
+    std::vector<std::pair<uint32_t, uint32_t>> pc_ranges_;
     sc_core::sc_process_handle sample_handle_;
 };
 
