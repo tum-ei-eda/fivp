@@ -169,6 +169,37 @@ general peripheral serialization, every injection target or whole-workload
 fault coverage. See the [checkpoint guide](../../docs/checkpoint-orchestration.md#uquintus)
 for the supported state and fallback behavior.
 
+## Terminal state comparison
+
+With a rebuilt `MODE=crb_cdif_feec` executable, run the separate EOS fixtures:
+
+```sh
+python3 tests/uquintus/eos.py \
+  --binary build/uquintus-feec/fivp-uquintus \
+  --model-api build/uquintus-feec/vrtl/uquintus/obj_dir/vrtlmod/Vuquintus_vrtlmodapi.cpp \
+  --output build/uquintus-feec/tests/eos
+```
+
+The twenty-one runs check an explicit clean reference EOS snapshot, clean
+`--force_rtl` comparisons with zero and 25 ns memory delay, fault-free checkpoint
+probes from cycle 0 and 96 using the launcher's dummy injection, persistent RTL
+corruption, retained RAM corruption, and earlier/later completion at the same
+terminal instruction. Each injected
+case runs both directly and through checkpoint boot. The checks bind the EOS
+record to the reference identity, reference endpoint and actual terminal cycle;
+they also compare architectural results and RAM hashes and verify that the
+reference files remain unchanged. Missing EOS metadata must report unavailable
+evidence; stale reference cycle, PC or phase metadata must fail cleanly.
+
+The `eos` dataset records full instrumented RTL differences, including raw
+counters, and system differences covering RAM and supported memory-bridge
+state. Consequently a changed runtime may itself leave RTL counter differences.
+The fixture retains that evidence and does not assume a timing-only outcome.
+This suite uses the ordinary RV32IM+Zicsr instruction set and needs no Dhash
+server. It creates a new output directory and retains commands, logs, native
+captures, reference snapshots and a `results.json` report. The process limits
+are the same as the checkpoint suite.
+
 
 ## ELF loading bounds
 

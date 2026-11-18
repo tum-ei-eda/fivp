@@ -5,13 +5,69 @@
 #include "multilevel/checkpoint_restore.hpp"
 #include "fivpcore.hpp"
 #include "util/private_mem.hpp"
+#include "util/h5_helper.hpp"
 #include "verilated_save.h"
+#include "Vuquintus_vrtlmod_diffapi.hpp"
 #include <fstream>
 #include <limits>
+#include <random>
 
 namespace
 {
 constexpr uint64_t interface_magic = 0x3150435155494646ULL; // FFIUQCP1
+constexpr uint64_t eos_magic = 0x31534f4555514946ULL;
+struct EosRecord
+{
+    uint64_t version = 1;
+    uint64_t kind = 2;   // 1: reference image, 2: terminal comparison
+    uint64_t status = 3; // 1: complete, 2: peripherals, 3: missing baseline, 4: error
+    uint64_t phase = 1;  // FIVPCore::final(), before the terminal epilogues
+    uint64_t final_cc = 0;
+    uint64_t reference_cc = 0;
+    uint64_t final_pc = 0;
+    uint64_t reference_pc = 0;
+    uint64_t reference_id = 0;
+    uint64_t rtl_diff_count = 0;
+    uint64_t system_diff_count = 0;
+};
+
+bool write_eos_record(const fivp::FIVPCore &core, const EosRecord &record)
+{
+    try
+    {
+        fivp::util::H5_DatasetHelper<EosRecord> writer(core.frontend().get_h5_out_file(),
+                                                       core.frontend().get_h5_out_group(), "eos");
+        writer.init_base_element_type(
+            [](H5::CompType &type)
+            {
+                for (const auto &[name, offset] :
+                     { std::pair<const char *, size_t>{ "version", HOFFSET(EosRecord, version) },
+                       { "kind", HOFFSET(EosRecord, kind) },
+                       { "status", HOFFSET(EosRecord, status) },
+                       { "phase", HOFFSET(EosRecord, phase) },
+                       { "final_cc", HOFFSET(EosRecord, final_cc) },
+                       { "reference_cc", HOFFSET(EosRecord, reference_cc) },
+                       { "final_pc", HOFFSET(EosRecord, final_pc) },
+                       { "reference_pc", HOFFSET(EosRecord, reference_pc) },
+                       { "reference_id", HOFFSET(EosRecord, reference_id) },
+                       { "rtl_diff_count", HOFFSET(EosRecord, rtl_diff_count) },
+                       { "system_diff_count", HOFFSET(EosRecord, system_diff_count) } })
+                    type.insertMember(name, offset, H5::PredType::NATIVE_UINT64);
+                return 0;
+            });
+        return writer.write(record) == 0 && writer.flush() == 0;
+    }
+    catch (const H5::Exception &error)
+    {
+        fivp::util::logging::LOG_ERROR("Uquintus terminal evidence write: ", error.getDetailMsg());
+        return false;
+    }
+    catch (const std::exception &error)
+    {
+        fivp::util::logging::LOG_ERROR("Uquintus terminal evidence write: ", error.what());
+        return false;
+    }
+}
 void write_word(std::ostream &out, uint64_t value)
 {
     for (unsigned byte = 0; byte < 8; ++byte)
@@ -138,17 +194,23 @@ void TransMuxer::save_checkpoint(const std::filesystem::path &path)
     write_word(meta, fivpcore_.get_frequency().value());
 }
 
-bool TransMuxer::restore_checkpoint(const std::filesystem::path &path, bool reference_only)
+bool TransMuxer::restore_checkpoint(const std::filesystem::path &path, bool reference_only,
+                                    const uint64_t *terminal_reference_cycle)
 {
     try
     {
         std::ifstream meta(path / "checkpoint.meta", std::ios::binary);
-        if (read_word(meta) != interface_magic || read_word(meta) != 1 ||
-            read_word(meta) != fivpcore_.getMem()->params_.base_addr_ ||
-            read_word(meta) != fivpcore_.getMem()->params_.size_ || read_word(meta) != sc_time_stamp().value() ||
-            read_word(meta) != fivpcore_.get_time<fivp::cc_t>() || read_word(meta) != fivpcore_.get_boot_addr() ||
-            read_word(meta) != fivpcore_.getMem()->params_.ACCESS_TIME.value() ||
-            read_word(meta) != fivpcore_.get_frequency().value())
+        std::array<uint64_t, 9> metadata;
+        for (auto &word : metadata)
+            word = read_word(meta);
+        if (metadata[0] != interface_magic || metadata[1] != 1 ||
+            metadata[2] != fivpcore_.getMem()->params_.base_addr_ || metadata[3] != fivpcore_.getMem()->params_.size_ ||
+            (!terminal_reference_cycle &&
+             (metadata[4] != sc_time_stamp().value() || metadata[5] != fivpcore_.get_time<fivp::cc_t>())) ||
+            (terminal_reference_cycle && (!reference_only || metadata[5] != *terminal_reference_cycle)) ||
+            metadata[6] != fivpcore_.get_boot_addr() ||
+            metadata[7] != fivpcore_.getMem()->params_.ACCESS_TIME.value() ||
+            metadata[8] != fivpcore_.get_frequency().value())
             throw std::runtime_error("Incompatible Uquintus checkpoint platform or clock boundary");
         require_end(meta);
         std::ifstream in(path / "referenceRTL_if.bin", std::ios::binary);
@@ -270,6 +332,110 @@ int TransMuxer::do_restore_refcore_from_checkpoint(const std::filesystem::path &
 {
     settle();
     return restore_checkpoint(path, true) ? 0 : -1;
+}
+
+bool TransMuxer::capture_terminal_state()
+{
+#if !defined(EOS_DIFF) || !defined(SYS_DIFF)
+    return true;
+#else
+    const auto flags = fivpcore_.get_simulation_event_flags();
+    if (static_cast<int64_t>(flags) < 0 ||
+        (flags & (+SimulationEventFlags::FINISHED_MASKED | +SimulationEventFlags::FINISHED_DIFF_MASKED |
+                  +SimulationEventFlags::FINISHED_DHASH_HIT | +SimulationEventFlags::FINISHED_ISS)))
+        return true; // These captures inherit an outcome or lack a valid terminal RTL state.
+
+    const auto &frontend = fivpcore_.frontend();
+    if (frontend.get_out_type() != +Output_type::HDF5)
+        return true; // Terminal evidence uses the HDF5 capture format.
+    const bool reference = frontend.get_reference_run_active() && frontend.get_boot_mode() == +Boot_type::CHECKPOINT;
+    EosRecord record;
+    record.kind = reference ? 1 : 2;
+    record.final_cc = fivpcore_.get_time<fivp::cc_t>();
+    record.final_pc = vrtl_core_.IP.read();
+    bool success = true;
+    try
+    {
+        // Finish all pending delta updates at this terminal phase. In
+        // particular, do not advance the global clock to the clean EOS cycle.
+        settle();
+        record.final_pc = vrtl_core_.IP.read();
+        std::filesystem::path root(frontend.get_cro_path());
+        // Restored experiments may name cro/<cycle> rather than the CRO root.
+        // EOS belongs to the reference set, not to the selected restart image.
+        if (!reference && !root.empty() && std::filesystem::is_regular_file(root / "checkpoint.meta"))
+            root = root.parent_path();
+        const auto path = root / "eos";
+        if (peripheral_access_seen_)
+        {
+            record.status = 2; // Peripheral serialization is not implemented.
+        }
+        else if (reference)
+        {
+            if (root.empty() || std::filesystem::exists(path))
+                throw std::runtime_error("Missing EOS output path or refusing to overwrite an EOS checkpoint");
+            save_checkpoint(path);
+            std::random_device entropy;
+            do
+            {
+                record.reference_id = (uint64_t(entropy()) << 32) | uint64_t(entropy());
+            } while (record.reference_id == 0);
+            record.reference_cc = record.final_cc;
+            record.reference_pc = record.final_pc;
+            // A separate image is captured at the final hook, not at the
+            // earlier numeric checkpoint made by the simulation thread.
+            std::ofstream marker(path / "eos.meta", std::ios::binary);
+            for (const auto word : { eos_magic, record.version, record.phase, record.reference_cc, record.reference_pc,
+                                     record.reference_id })
+                write_word(marker, word);
+            marker.close();
+            if (!marker)
+                throw std::runtime_error("Cannot finish Uquintus EOS marker");
+            record.status = 1;
+        }
+        else if (!root.empty() && std::filesystem::exists(path / "eos.meta"))
+        {
+            std::ifstream marker(path / "eos.meta", std::ios::binary);
+            if (read_word(marker) != eos_magic || read_word(marker) != record.version ||
+                read_word(marker) != record.phase)
+                throw std::runtime_error("Incompatible Uquintus EOS marker");
+            record.reference_cc = read_word(marker);
+            record.reference_pc = read_word(marker);
+            record.reference_id = read_word(marker);
+            require_end(marker);
+            if (record.reference_id == 0)
+                throw std::runtime_error("Invalid Uquintus EOS reference ID");
+
+            // Only the reference replica is loaded. Its clock must already be
+            // low before restoring the image; the faulty CPU, RAM and time are
+            // left untouched. The dedicated comparison mode relaxes only the
+            // cycle/time match, retaining platform and model validation.
+            prepare_finish_rtl();
+            settle();
+            if (get_reference_signals().clk_.read())
+                throw std::runtime_error("Reference clock is not frozen for terminal comparison");
+            if (!restore_checkpoint(path, true, &record.reference_cc) ||
+                vrtl_ref_core_.IP.read() != record.reference_pc)
+                throw std::runtime_error("Invalid Uquintus EOS checkpoint");
+            auto fi = std::dynamic_pointer_cast<fivp::FaultInjector<VRTLMODAPI, VRTLMODAPI_DIFF>>(fault_injector_);
+            if (!fi || !fi->diff_api_)
+                throw std::runtime_error("Missing Uquintus terminal RTL comparison interface");
+            fi->diff_api_->diff_target_dictionaries();
+            record.rtl_diff_count = fi->diff_api_->gen_nz_triplet_vec().size();
+            record.system_diff_count = generate_system_diff(path).size();
+            record.status = 1;
+        }
+        // No marked baseline is ordinary incomplete evidence, including older
+        // checkpoint sets. Absence must never be confused with an empty diff.
+    }
+    catch (const std::exception &error)
+    {
+        record.status = 4;
+        success = false;
+        fivp::util::logging::LOG_ERROR("Uquintus terminal comparison: ", error.what());
+    }
+    return write_eos_record(fivpcore_, record) && success;
+#endif
 }
 
 MuxEvent_type TransMuxer::do_construct_cros(const std::list<unsigned long> &ids)

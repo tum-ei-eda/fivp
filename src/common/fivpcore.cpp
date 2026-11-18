@@ -283,6 +283,14 @@ MainSimulationReturn_type FIVPCore::final(void) /* override ProxyRuntime::final(
             "FIVPCore::check_runtime_exit() - Unrecognized Exit Condition left in RuntimeExitManager");
     }
 
+    if (!pending_error && !rtem_error && static_cast<int64_t>(get_simulation_event_flags()) >= 0 &&
+        !cpu_mux_->capture_terminal_state())
+    {
+        pending_error = true;
+        set_simulation_event_flag(SimulationEventFlags::ERROR_SIMULATION_DATA_CORRUPTED);
+        util::logging::LOG_ERROR("FIVPCore::final() - terminal state capture failed");
+    }
+
     typedef struct __attribute__((packed, aligned(4))) raw_payload_data_t
     {
         int8_t main_res_;

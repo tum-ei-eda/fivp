@@ -62,6 +62,11 @@ struct CpuMultiplexerStructureBase
 
     virtual void remove_iss_switchplugin(void) = 0;
 
+    // Capture terminal comparison evidence before the final epilogues sample
+    // architectural state. Cores without terminal comparison retain their
+    // existing finalization behavior.
+    virtual bool capture_terminal_state(void) { return true; }
+
     CpuMultiplexerStructureBase(void) = default;
     virtual ~CpuMultiplexerStructureBase(void) = default;
 };

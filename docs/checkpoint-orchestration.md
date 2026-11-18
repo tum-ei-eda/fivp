@@ -134,6 +134,44 @@ sideband fix does not establish recovery for arbitrary in-flight TLM operations.
 
 ## Uquintus
 
+### End-of-simulation comparison
+
+With `EOS_DIFF` and `SYS_DIFF`, Uquintus additionally saves a dedicated `cro/eos`
+image during `FIVPCore::final()`, before architectural and memory epilogues. This
+is distinct from the last numeric checkpoint, whose capture precedes finalization.
+A faulty terminal run loads this image into the reference replica only and
+compares it with the current faulty RTL, RAM and memory bridge state. Clean and
+faulty completion cycles may differ. The global clock does not advance, faulty
+RAM is not restored, and the ordinary checkpoint restore still requires matching
+time and cycle. Bridge latency is compared as remaining delay rather than an
+absolute timestamp.
+
+Each direct terminal capture writes one compound HDF5 `eos` record, including
+when both difference counts are zero. All fields are unsigned 64-bit integers:
+`version`, `kind`, `status`, `phase`, `final_cc`, `reference_cc`, `final_pc`,
+`reference_pc`, `reference_id`, `rtl_diff_count`, and `system_diff_count`.
+Version and phase are 1. Kind is 1 for a saved clean reference and 2 for a
+comparison. Status is 1 for complete evidence, 2 for unsupported peripheral
+state, 3 for no marked EOS reference, and 4 for comparison failure. Status 4 also
+marks the run as erroneous. Existing checkpoint sets lacking an EOS marker remain
+usable, but cannot establish terminal masking. CMSK/Dhash early terminations
+inherit another outcome and do not claim to have reached or compared EOS.
+
+The last-written `cro/eos/eos.meta` consists of six little-endian 64-bit words:
+magic `0x31534f4555514946`, version, phase, clean completion cycle, clean PC and a
+nonzero reference ID. The same ID is recorded in the clean HDF5 capture and each
+comparison. Analysis must bind these records to its accepted reference and
+checkpoint provenance; the ID is not a content hash. Existing EOS directories
+are never overwritten. Marker size, version and phase, checkpoint platform,
+reference cycle, reference PC and Verilator model compatibility are checked.
+
+RTL differences cover the instrumented RTL state, including hardware counters;
+no timing-counter normalization is applied. System differences cover all RAM
+and the serialized bridge state. Peripheral accesses prevent a complete claim
+because peripheral serialization is unavailable. Output equality alone is not
+evidence of masking: correct output with residual state is latent, and clean
+terminal state can then be distinguished by whether completion time changed.
+
 Uquintus supports checkpoint restart (`crb`), masking (`crb_cmsk`) and
 checkpoint differential equivalence (`crb_cdif_feec`). Its dormant ISS does not
 drive execution: the adapter runs the shared boot, warmup, injection and

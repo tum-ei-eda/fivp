@@ -39,7 +39,8 @@ class TransMuxer : public fivp::CpuMultiplexerBehavior, public fivp::CpuMultiple
     std::shared_ptr<fivp::SwitchSystemAddressCallback> switch_system_;
     bool peripheral_access_seen_ = false;
     void save_checkpoint(const std::filesystem::path &path);
-    bool restore_checkpoint(const std::filesystem::path &path, bool reference_only);
+    bool restore_checkpoint(const std::filesystem::path &path, bool reference_only,
+                            const uint64_t *terminal_reference_cycle = nullptr);
     std::vector<uint64_t> current_interface_state() const;
     std::vector<uint64_t> checkpoint_interface_state(const std::filesystem::path &path) const;
 
@@ -74,6 +75,7 @@ class TransMuxer : public fivp::CpuMultiplexerBehavior, public fivp::CpuMultiple
     }
     void setupDMI(uint64_t addr) override;
     void setup() override;
+    bool capture_terminal_state() override;
     void log_core_flags(fivp::CPUStructBase const *core) const override;
     void forward_clk() override;
     void forward_rst() override;
