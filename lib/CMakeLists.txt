@@ -93,5 +93,7 @@ endif(VP STREQUAL "cva6")
 if (NOT TARGET vpvper_pulpino)
     set(PULP_EXPERIMENTAL On)
     fivp_dependency_path(vpvper FIVP_VPVPER_SOURCE_DIR)
-    add_subdirectory("${FIVP_VPVPER_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/vpvper" EXCLUDE_FROM_ALL)
+    fivp_patch_dependency(vpvper "${FIVP_VPVPER_SOURCE_DIR}"
+        "${PROJECT_SOURCE_DIR}/lib/patches/vpvper-uart.patch" FIVP_VPVPER_PATCHED_DIR)
+    add_subdirectory("${FIVP_VPVPER_PATCHED_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/vpvper" EXCLUDE_FROM_ALL)
 endif()

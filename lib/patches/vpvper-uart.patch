@@ -1,0 +1,25 @@
+--- a/pulpino/uart.h
++++ b/pulpino/uart.h
+@@ -194,7 +194,8 @@
+ void UART<owner_t>::b_transport_ext(tlm::tlm_generic_payload& gp,
+                            sc_core::sc_time& delay) {
+   gp.set_response_status(tlm::TLM_OK_RESPONSE);
+-  auto data = *reinterpret_cast<uint32_t*>(gp.get_data_ptr());
++  // Availability notifications from ExternalUARTDevice contain one byte.
++  auto data = *gp.get_data_ptr();
+   // regs_.RBR = data;
+   uint8_t in_LSR = lsr_; //regs_.LSR;
+ 
+@@ -242,6 +243,12 @@
+ 
+ template <class owner_t>
+ void UART<owner_t>::getData(uint8_t& data) {
++  // Empty RBR reads retain the last received byte (zero at construction).
++  // In particular, stdout-only terminals do not support backend reads.
++  if ((lsr_.get() & 0x1) == 0) {
++    data = rbr_;
++    return;
++  }
+ 
+   tlm::tlm_generic_payload gp{};
+   sc_core::sc_time delay{sc_core::SC_ZERO_TIME};

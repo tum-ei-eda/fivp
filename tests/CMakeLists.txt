@@ -2,6 +2,12 @@
 # Copyright 2023 Chair of EDA, Technical University of Munich
 
 if(BUILD_TESTING)
+    add_executable(uart_empty_read uart_empty_read.cpp)
+    target_link_libraries(uart_empty_read PRIVATE vpvper_pulpino)
+    target_compile_options(uart_empty_read PRIVATE -UNDEBUG)
+    add_test(NAME fivp::common::uart_empty_read COMMAND uart_empty_read)
+    set_tests_properties(fivp::common::uart_empty_read PROPERTIES TIMEOUT 15)
+
     if(TARGET fivp-etiss-plugins)
         get_target_property(_etiss_plugins fivp-etiss-plugins MANUALLY_ADDED_DEPENDENCIES)
         add_executable(etiss_plugins etiss_plugins.cpp)
