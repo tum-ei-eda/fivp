@@ -36,6 +36,7 @@ class TransMuxer : public fivp::CpuMultiplexerBehavior, public fivp::CpuMultiple
     const std::list<std::string> isa_regs_{};
     void start_direct_rtl();
     void start_checkpoint_rtl();
+    void run_checkpoint_segment();
     std::shared_ptr<fivp::SwitchSystemAddressCallback> switch_system_;
     bool peripheral_access_seen_ = false;
     void save_checkpoint(const std::filesystem::path &path);

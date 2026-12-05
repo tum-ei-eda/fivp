@@ -221,3 +221,11 @@ shared default RAM layout. Positive cases must finish on EBREAK; negative
 cases must fail with the expected loader diagnostic. Generated ELF variants,
 commands and results stay in the output directory. Omit `--execute` to prepare
 inputs only.
+
+### Adjacent checkpoint verification
+
+`checkpoint_chain.py --binary <fivp-uquintus> --clang clang-18 --output <new-dir>`
+checks the dedicated no-fault segment mode, full serialized state equality,
+parallel execution, resume, and rejected checkpoint/EOS payloads at zero and
+half-cycle RAM delay. Run with both SACC build settings. See
+[the verification contract](../../docs/checkpoint-orchestration.md#adjacent-checkpoint-verification-uquintus).

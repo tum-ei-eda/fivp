@@ -72,6 +72,12 @@ int sc_main(int argc, char **argv)
         return 1;
     }
 
+    if (core.frontend().get_checkpoint_segment() && std::string(PP_TO_STR(FIVP_NAME)) != "uquintus")
+    {
+        std::cerr << "checkpoint_segment is implemented only for Uquintus" << std::endl;
+        return 1;
+    }
+
     if (core.frontend().get_simulation_mode() == +SimulationLevel_type::RTL)
     {
         // Initialize RTL plusarg queries without forwarding FIVP or ETISS arguments.

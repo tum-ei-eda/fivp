@@ -86,6 +86,8 @@ int Frontend::init(std::vector<std::string> &args)
                 "Mask Reference Object (MRO) directory path.")
             ("reference", boost::program_options::value<bool>(&(options_.reference_run_active_))->default_value(false)->implicit_value(true),
                 "Build a Reference Object (CRO/SRO) for this simulation.")
+            ("checkpoint_segment", boost::program_options::value<unsigned long>(&(options_.checkpoint_segment_))->default_value(0),
+             "Uquintus only: capture an unaccelerated, fault-free continuation at this settled checkpoint cycle (positive).")
             ("checkpoint_interval,cpi", boost::program_options::value<unsigned long>(&(options_.checkpoint_interval_))->default_value(0),
                 "Checkpoint generation interval of Checkpoint Reference Objects (CRO) for this simulation.")
             ("start_checkpoint,scp", boost::program_options::value<unsigned long>(&(options_.start_checkpoint_))->default_value(0),
@@ -174,6 +176,17 @@ int Frontend::init(std::vector<std::string> &args)
         std::cout << "Simulation mode: " << simulation_mode_._to_string() << std::endl;
         std::cout << "Boot mode: " << boot_type_._to_string() << std::endl;
         std::cout << "Converge Mode: " << converge_type_._to_string() << std::endl;
+
+        if (options_.checkpoint_segment_ &&
+            (boot_type_ != +Boot_type::CHECKPOINT || options_.reference_run_active_ ||
+             !options_.fi_cfg_fpath_.empty() || converge_type_ != +Converge_type::NONE ||
+             !options_.force_converge_rtl_ || !options_.dhash_host_address_.empty()))
+        {
+            std::cerr << "checkpoint_segment requires Uquintus CHECKPOINT boot, --force_rtl, --converge NONE, "
+                         "and no faults, reference generation or Dhash server"
+                      << std::endl;
+            return 2;
+        }
 
         // ASSERT CHECKPOINT CONFIGURATION (needs checkpoint reference file)
         if (boot_type_ == +Boot_type::CHECKPOINT)

@@ -60,6 +60,7 @@ class Frontend
         std::filesystem::path mro_fpath_;
         bool reference_run_active_;
         unsigned long checkpoint_interval_;
+        unsigned long checkpoint_segment_;
         unsigned long start_checkpoint_;
         unsigned long end_checkpoint_;
 
@@ -93,6 +94,7 @@ class Frontend
     std::filesystem::path const &get_cro_path(void) const { return options_.cro_fpath_; }
     std::filesystem::path const &get_sro_path(void) const { return options_.sro_fpath_; }
     std::filesystem::path const &get_mro_path(void) const { return options_.mro_fpath_; }
+    unsigned long get_checkpoint_segment(void) const { return options_.checkpoint_segment_; }
     unsigned long get_checkpoint_interval(void) const { return options_.checkpoint_interval_; }
     unsigned long get_start_checkpoint(void) const { return options_.start_checkpoint_; }
     unsigned long get_end_checkpoint(void) const { return options_.end_checkpoint_; }

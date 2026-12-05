@@ -208,3 +208,92 @@ compares uninterrupted and restored runs, including final architectural state,
 RAM and ordered committed stores. It also exercises masking and reuse of a
 prior injected outcome through Dhash. These bounded fixtures do not establish
 general peripheral checkpointing or correctness for every fault target.
+
+## Adjacent-checkpoint verification (Uquintus)
+
+`scripts/verify_checkpoints.py` checks a declared set of restart checkpoints
+without injecting faults. It runs independent native probes in parallel:
+
+1. Restore and immediately reserialize every selected nonzero checkpoint.
+2. Run cold boot to the first selected checkpoint, then each selected checkpoint
+   to its successor, comparing at the settled falling-edge phase.
+3. Run the final selected checkpoint to normal EOS and compare at the clean
+   EOS finalization phase.
+
+Every comparison is byte-for-byte over both Verilator model images, full RAM,
+both memory bridges, the pending response replay queues, timing/platform metadata,
+and saved system/dynamic hashes when present. SHA-256 binds inputs and retained
+captures for reproducibility; it does not replace the state comparison. Both RTL
+replicas remain active as in reference generation. There is no injected dummy
+fault, cooldown, or Dhash query, and no per-probe scan of the per-cycle PC log.
+The intermediate stop flag is `CHECKPOINT_SEGMENT_CAPTURED` (`0x400`), not a
+masked, fault-injected or terminal-program outcome. Intermediate probes do not
+publish an EOS comparison record.
+
+Example, using an accepted reference and its original platform/configuration:
+
+```sh
+python scripts/verify_checkpoints.py \
+  --binary build/uquintus-crb_cdif_feec/fivp-uquintus \
+  --cro reference/cro --elf program.elf \
+  --vp inputs/vp.ini --etiss inputs/etiss-base.ini --pf inputs/plugins.ini \
+  --checkpoints 0 10000 20000 30000 \
+  --output verification-chain --jobs auto --timeout 13000
+```
+
+Supply the actual restart cycles used by the campaign; do not remove a rejected
+checkpoint to obtain a pass. A failure, unsupported peripheral access, missing
+record, early termination or timeout rejects the entire set. In particular,
+a numeric image captured after a termination condition has fired is not
+necessarily restartable: runtime-monitor state is not serialized. Such an image
+must not be assumed valid simply because its RTL/RAM round trip matches. If it
+is included in the declared restart set, the EOS anchor must pass too. The
+separate `cro/eos` image is the terminal comparison target, not a restart point.
+
+The native `--checkpoint_segment <cycle>` mode is used internally by the script;
+on the supported 64-bit Linux host, the maximum unsigned-long value selects the
+EOS anchor. It requires CHECKPOINT boot, NONE convergence, `--force_rtl`, no
+reference generation, no fault XML, and no Dhash server. Other core adapters
+reject this option. New binaries are required; do not replace the executable
+under a running or provenance-bound campaign.
+
+`verification.json` reports completed/total probes and a final all-or-nothing
+certificate, including its declared checkpoint domain. Any failed link leaves
+`certified_checkpoints` empty. The terminal anchor is scheduled first, but the
+remaining checks can execute concurrently. A pass establishes the backward
+chain only after all probes pass. This reduces simulated work from overlapping
+suffixes to approximately one full execution, plus zero-cycle round trips.
+Process startup, restoring/serializing images and exact comparison remain costs.
+SystemC time fast-forward still processes clock events with RTL held; the linear
+work statement counts executed RTL cycles, not all host scheduler events.
+Passed captures are retained (roughly two additional checkpoint sets) so a resume
+can recheck their bytes before reuse; input/model/configuration changes require
+a new output directory. Failed attempts retain their logs and captures.
+`--jobs auto` uses the available CPU affinity, falling back to logical CPU count;
+explicit positive job counts remain available. Ctrl-C cancels native process
+groups. The per-probe wall timeout is separate from simulated runtime limits.
+
+The proof obligation is conditional: the serialized representation must include
+all continuation-relevant state, and execution must be deterministic with fixed
+future inputs. Comparing serialized bytes does not prove completeness of that
+representation. Unsupported peripheral activity is rejected because peripheral
+state is not serialized. This verifies selected fault-free continuations, not
+fault delivery, Dhash correctness, every possible workload, or transient external
+effects. The same absence of externally visible effects between boundaries must
+be assumed, or those effects must be checked through a separate trace oracle.
+
+Native regression:
+
+```sh
+python tests/uquintus/checkpoint_chain.py \
+  --binary build/uquintus-crb_cdif_feec/fivp-uquintus \
+  --clang clang-18 --output build/checkpoint-chain-regression
+```
+
+It covers clean continuations and resumability at zero and half-cycle RAM delay,
+plus rejection of truncated bridge state, a corrupted EOS memory image and
+a restart at the fixture's already-triggered termination boundary.
+Run it separately for SACC-off and SACC-on builds. The fixture executes ordinary
+RV32IM instructions; SACC-on validates the changed core model, not SACC instruction
+coverage. Python unit tests additionally check domain validation and exact
+payload mismatch rejection: `python tests/test_verify_checkpoints.py`.

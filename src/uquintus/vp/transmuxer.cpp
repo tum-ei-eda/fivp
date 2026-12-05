@@ -263,6 +263,11 @@ void TransMuxer::start_checkpoint_rtl()
         fivpcore_.mux_event_notify(MuxEvent_type::MUX_SWITCH_ERROR);
         return;
     }
+    if (fivpcore_.frontend().get_checkpoint_segment())
+    {
+        run_checkpoint_segment();
+        return;
+    }
     if (!fivpcore_.frontend().get_reference_run_active())
     {
         const std::filesystem::path path(fivpcore_.frontend().get_cro_path());

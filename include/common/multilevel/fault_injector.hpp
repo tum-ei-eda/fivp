@@ -255,6 +255,16 @@ int FaultInjector<vRTLmod_API_t, vRTLmod_diffAPI_t>::init(etiss_sc::CPU &iss_cpu
                                                  // TranslationPlugin counting occurences on the switch address
     };
 
+    if (fivpcore_.frontend().get_checkpoint_segment())
+    {
+        auto switch_system = setup_switchsystem();
+        if (!switch_system)
+            return -1;
+        switch_system->init_cro_refrun(fivpcore_.get_boot_addr());
+        setup_coroutine(switch_system);
+        return 0; // No stressor, fault trigger, or scan of the per-cycle PC log.
+    }
+
     if (fivpcore_.frontend().get_reference_run_active())
     {
         if (fivpcore_.frontend().get_boot_mode() == +Boot_type::CHECKPOINT)

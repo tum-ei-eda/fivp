@@ -336,6 +336,34 @@ int TransMuxer::do_restore_refcore_from_checkpoint(const std::filesystem::path &
 
 bool TransMuxer::capture_terminal_state()
 {
+    if (fivpcore_.frontend().get_checkpoint_segment())
+    {
+        // The EOS anchor keeps both replicas running, just like clean reference
+        // creation, and captures at this exact finalization phase.
+        if (fivpcore_.frontend().get_checkpoint_segment() == std::numeric_limits<unsigned long>::max())
+        {
+            try
+            {
+                settle();
+                const auto output = fivpcore_.frontend().get_output_directory();
+                if (std::filesystem::exists(output / "checkpoint-segment"))
+                    throw std::runtime_error("Refusing to overwrite EOS segment capture");
+                save_checkpoint(output / "checkpoint-segment");
+                std::ofstream marker(output / "checkpoint-segment.json");
+                marker << "{\"schema_version\":1,\"phase\":\"eos_v1\",\"start_cycle\":"
+                       << switch_system_->switch_uid_.uid_ << ",\"end_cycle\":" << fivpcore_.get_time<fivp::cc_t>()
+                       << "}\n";
+                marker.close();
+                return bool(marker);
+            }
+            catch (const std::exception &error)
+            {
+                fivp::util::logging::LOG_ERROR("Uquintus checkpoint EOS anchor: ", error.what());
+                return false;
+            }
+        }
+        return true; // An intermediate snapshot is not terminal EOS evidence.
+    }
 #if !defined(EOS_DIFF) || !defined(SYS_DIFF)
     return true;
 #else
@@ -494,4 +522,91 @@ MuxEvent_type TransMuxer::do_construct_cros(const std::list<unsigned long> &ids)
         fivpcore_.set_simulation_event_flag(SimulationEventFlags::ERROR_CHECKPOINT_CREATE);
         return MuxEvent_type::CHECKPOINT_REFERENCE_RUN_ERROR;
     }
+}
+
+// Dedicated no-fault path. Keep both replicas and response replay running as in
+// reference creation; never enter FI cooldown or query a Dhash cache.
+void TransMuxer::run_checkpoint_segment()
+{
+    const auto &frontend = fivpcore_.frontend();
+    auto &uid = switch_system_->switch_uid_;
+    const uint64_t stop = frontend.get_checkpoint_segment();
+    try
+    {
+        const auto input = std::filesystem::path(frontend.get_cro_path());
+        if (std::filesystem::is_regular_file(input / "checkpoint.meta"))
+        {
+            std::ifstream meta(input / "checkpoint.meta", std::ios::binary);
+            std::array<uint64_t, 9> words;
+            for (auto &word : words)
+                word = read_word(meta);
+            require_end(meta);
+            if (words[0] != interface_magic || words[1] != 1 || input.filename() != std::to_string(words[5]))
+                throw std::runtime_error("Invalid segment restart metadata or directory");
+            uid.uid_ = words[5];
+            uid.time_ps_ = sc_time::from_value(words[4]) / sc_time(1, SC_PS);
+        }
+        if (sc_time_stamp() != SC_ZERO_TIME || stop < uid.uid_)
+            throw std::runtime_error("Invalid checkpoint segment bounds or initial time");
+        const auto output = frontend.get_output_directory() / "checkpoint-segment";
+        if (std::filesystem::exists(output))
+            throw std::runtime_error("Refusing to overwrite a checkpoint segment capture");
+        switch_status_ = SwitchStatus::fast_forward_checkpoint;
+        get_faulty_signals().switch_and_tandem_enable_.write(true);
+        get_reference_signals().switch_and_tandem_enable_.write(true);
+        if (uid.uid_)
+        {
+            wait(uid.time_ps_, SC_PS);
+            auto root = std::filesystem::path(frontend.get_cro_path());
+            if (!std::filesystem::exists(root / "pc.bin"))
+                root = root.parent_path();
+            if (!restore_checkpoint(root / std::to_string(uid.uid_), false))
+                throw std::runtime_error("Checkpoint segment restore failed");
+            fivpcore_.set_simulation_event_flag(SimulationEventFlags::CHECKPOINT_RESTORE_SUCCESSFUL);
+        }
+        // Stored checkpoints are at a falling edge. The runtime starts with a
+        // rising edge, so retain the remaining half-period before resuming it.
+        // Round-trip probes capture the original edge without advancing time.
+        if (uid.uid_ && stop != uid.uid_)
+            wait(fivpcore_.get_frequency() / 2);
+        fivpcore_.mux_event_notify(MuxEvent_type::CHECKPOINT_REFERENCE_RUN_START);
+        switch_status_ = SwitchStatus::rtl_ref_active;
+        // A zero-length segment checks restore/serialize round-trip fidelity at
+        // the saved falling edge. Otherwise the next rising edge resumes RTL.
+        if (stop != uid.uid_)
+        {
+            do
+            {
+                if (!wait_event_syncedfivp(clk_i_.negedge_event()))
+                    throw std::runtime_error("Checkpoint segment interrupted before its boundary");
+                settle();
+                if (fivpcore_.get_time<fivp::cc_t>() >= stop)
+                    break;
+                if (fivpcore_.done())
+                {
+                    if (stop == std::numeric_limits<unsigned long>::max())
+                        return; // Normal finalization captures the EOS anchor.
+                    throw std::runtime_error("Program terminated before checkpoint segment boundary");
+                }
+            } while (true);
+        }
+        if (rst_i_.read() || fivpcore_.get_time<fivp::cc_t>() != stop)
+            throw std::runtime_error("Checkpoint segment missed its settled boundary");
+        save_checkpoint(output);
+        std::ofstream marker(frontend.get_output_directory() / "checkpoint-segment.json");
+        marker << "{\"schema_version\":1,\"phase\":\"settled_falling_edge_v1\",\"start_cycle\":" << uid.uid_
+               << ",\"end_cycle\":" << stop << "}\n";
+        marker.close();
+        if (!marker)
+            throw std::runtime_error("Cannot write checkpoint segment marker");
+        fivpcore_.set_simulation_event_flag(SimulationEventFlags::CHECKPOINT_SEGMENT_CAPTURED);
+    }
+    catch (const std::exception &error)
+    {
+        fivp::util::logging::LOG_ERROR("Uquintus checkpoint segment: ", error.what());
+        fivpcore_.set_simulation_event_flag(SimulationEventFlags::ERROR_CHECKPOINT_RESTORE_UNKNOWN);
+    }
+    // Reuse the runtime's coordinated stop request to wake its state machine.
+    // FIVPCore labels this dedicated mode separately from TLM-triggered stops.
+    const_cast<fivp::FIVPCore &>(fivpcore_).request_tlm_termination();
 }

@@ -108,6 +108,8 @@ BETTER_ENUM(SimulationEventFlags, uint64_t,
             ,
             CHECKPOINT_CREATE_SUCCESSFUL =                    0x0000000000000200
             ,
+            CHECKPOINT_SEGMENT_CAPTURED =                     0x0000000000000400
+            ,
             ENTERED_FIRST_STAGE_COOLDOWN =                    0x0000000000001000
             ,
             ENTERED_SECOND_STAGE_COOLDOWN =                   0x0000000000002000

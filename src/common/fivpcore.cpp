@@ -44,7 +44,8 @@ RuntimeExitManager_type FIVPCore::check_runtime_exit(void) const
 {
     if (tlm_termination_requested())
     {
-        set_simulation_event_flag(SimulationEventFlags::FINISHED_TLM_RANGE);
+        if (!frontend().get_checkpoint_segment())
+            set_simulation_event_flag(SimulationEventFlags::FINISHED_TLM_RANGE);
     }
     static RuntimeExitManager_type sticky_retrun_val{ RuntimeExitManager_type::UNDEF };
     if (__UNLIKELY(sticky_retrun_val != +RuntimeExitManager_type::UNDEF))
@@ -242,7 +243,8 @@ MainSimulationReturn_type FIVPCore::final(void) /* override ProxyRuntime::final(
             // RuntimeExitManager reason. The simulation event flags already carry the root cause.
         }
         else if (flags & (+SimulationEventFlags::FINISHED_MASKED | +SimulationEventFlags::FINISHED_DIFF_MASKED |
-                          +SimulationEventFlags::FINISHED_DHASH_HIT | +SimulationEventFlags::FINISHED_TLM_RANGE))
+                          +SimulationEventFlags::FINISHED_DHASH_HIT | +SimulationEventFlags::FINISHED_TLM_RANGE |
+                          +SimulationEventFlags::CHECKPOINT_SEGMENT_CAPTURED))
         {
             // Masked completion and configured TLM-range stops are intentional early exits;
             // no instruction/PC RuntimeExitManager condition is required.
