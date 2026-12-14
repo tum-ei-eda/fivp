@@ -14,7 +14,7 @@ Select a profile with `make MODE=NAME` (or `-DMODE=NAME` when configuring CMake 
 | `crb` | CRB | Restore a reference checkpoint before injection; continue at RTL. | `CHECKPOINT` | `NONE` |
 | `crb_cmsk` | CMSK | CRB plus masking checks against reference checkpoints. | `CHECKPOINT` | `TEST_MASK` |
 | `crb_mls` | MLS | CRB plus a live tracking core for masking and conditional RTL-to-ISS switch-up. | `CHECKPOINT` | `TEST_SWITCHUP` |
-| `crb_cdif_feec` | CDIF+FEEC | CRB plus checkpoint differentials, hash-based equivalence checks and retained differential history. | `CHECKPOINT` | `TEST_MASK` |
+| `crb_cdif_feec` | CDIF+FEEC | CRB plus checkpoint differentials, hash-based equivalence checks and differential history (retained by default). | `CHECKPOINT` | `TEST_MASK` |
 
 | Core (`VP`) | Supported profiles |
 | --- | --- |
@@ -29,7 +29,46 @@ Validation currently covers compilation of all five CV32E40P profiles and bounde
 
 CMSK compares with the fault-free reference. CDIF+FEEC additionally records and looks up signatures from faulty experiments, allowing one experiment to reuse another's outcome. Both profiles need a hash server seeded by the reference run; campaign preparation and execution manage this when `--enable_dhash` is selected.
 
-Profiles also fix the associated feature settings. System differentials (`SYS_DIFF`) are enabled for `crb_cmsk` and `crb_cdif_feec`, and disabled for the other profiles. CDIF+FEEC retains differential history; dynamic system hashing and serialized-state hashing are disabled. Choose a profile rather than combining independent feature switches.
+Profiles also fix the associated feature settings. System differentials (`SYS_DIFF`) are enabled for `crb_cmsk` and `crb_cdif_feec`, and disabled for the other profiles. CDIF+FEEC retains differential history by default; dynamic system hashing and serialized-state hashing are disabled. Choose a profile rather than combining independent feature switches.
+
+## Checkpoint-diff retention
+
+`FIVP_STORE_MRO` defaults to `ON`. Configure a fresh build for any supported core with
+`-DFIVP_STORE_MRO=OFF` to disable retaining checkpoint-difference payloads in
+worker memory and MRO datasets. For example, with dependency paths supplied
+through `config.mk`:
+
+```sh
+make VP=uquintus MODE=crb_cdif_feec BUILD_DIR=build/uquintus-feec-nomro \
+  CMAKE_ARGS='-DFIVP_STORE_MRO=OFF -DFIVP_UQUINTUS_SACC=OFF' JOBS=4
+```
+
+This option leaves the profile's checkpoint restoration, reference hash seeds,
+Dhash cache updates and equivalence matching enabled. Reference CROs, EOS
+comparison and terminal experiment captures remain available. Transient RTL
+and system difference vectors are still computed for masking and hashing;
+they are released after use instead of being copied into a growing retained
+history. Omitting that history removes its allocations and HDF5 writes, but
+no simulator speedup is guaranteed. Worker result files and the Dhash cache
+still grow with their normal records. Existing `--mro` paths may still be
+required by the campaign interface even though no diff payloads are written.
+
+The option applies to every supported target. It is independent of the legacy `NOSTORE_DATABASE_OF_DIFFS` macro, which retains the
+last row when flushing and still accumulates earlier rows in memory. That
+legacy override remains rejected by the profile resolver. Record the new
+storage setting with each campaign and regenerate references for a newly
+built simulator. Raw checkpoint-diff forensic history is unavailable when
+storage is disabled. Dhash match records and native terminal captures use
+separate output paths. The legacy `run_campaign.py --eos_diff` consolidation
+reads its last-difference evidence from MRO datasets; with retention off that
+evidence is absent, not a clean-state result. Uquintus's native `eos` record
+remains available independently. Analyses for other cores must handle missing
+MRO evidence explicitly when distinguishing masked and latent outcomes.
+
+The current CMSK/CDIF+FEEC profiles use Dhash and do not read retained raw
+MRO payloads for matching. Older raw-MRO lookup paths can still read existing
+objects, but storage off prevents creating new ones and may reduce their
+opportunities for reuse.
 
 ## Configure and run
 

@@ -20,6 +20,20 @@ cmake -P tests/test_build_modes.cmake
 
 It is also registered as `fivp::common::build_modes` in configured CTest builds.
 
+The resolver test also checks that `FIVP_STORE_MRO=OFF` leaves every supported
+core/profile's definitions intact apart from the writer gate, and defaults to on.
+A separate unit regression compiles the actual storage-disabled `write_mro`
+and `write_diff` bodies with minimal types, then checks repeated nonempty inputs without retained
+allocations or file I/O. It requires a C++17 compiler, but no simulator
+libraries or generated RTL:
+
+```sh
+python3 tests/test_mro_storage.py
+```
+
+It is included in `make test-python`. These checks do not replace native
+integration validation for a newly built simulator.
+
 The dependency regression needs CMake, Git, a POSIX shell and Make or Ninja;
 it creates local Git fixtures and a fake Bender command, without downloading
 or compiling dependencies:

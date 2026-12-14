@@ -248,6 +248,11 @@ MRO_Check_result CpuMultiplexerBehavior::check_mro(unsigned long long current_cl
 int CpuMultiplexerBehavior::write_mro(uint64_t current_clock_cycle, size_t orig_faulty_target_id,
                                       size_t orig_injection_bit, size_t orig_injection_cycle)
 {
+#if defined(FIVP_NO_MRO_STORAGE)
+    // Do not copy the current difference into a retained history or open a
+    // payload writer. Existing read-only MRO lookups remain independent.
+    return 0;
+#else
     static std::filesystem::path h5_uid_path =
         util::concat("UID_", std::to_string(orig_faulty_target_id), "_", std::to_string(orig_injection_bit));
     // write own MRO entry here!
@@ -267,6 +272,7 @@ int CpuMultiplexerBehavior::write_mro(uint64_t current_clock_cycle, size_t orig_
     // NOTE: H5_MaskReferenceObject_Handler::write() does not flush to file. Only if rotation size
     // exceeds or object is deleted
     return context_mro_h_->write(mro_.second, current_clock_cycle);
+#endif // FIVP_NO_MRO_STORAGE
 }
 #if defined(SYS_DIFF)
 int CpuMultiplexerBehavior::write_diff(uint64_t current_clock_cycle, size_t orig_faulty_target_id,
@@ -275,9 +281,12 @@ int CpuMultiplexerBehavior::write_diff(uint64_t current_clock_cycle, size_t orig
                                        std::vector<vrtlfi::td::UniqueElementTriplet> const &rtl_diff,
                                        std::vector<vrtlfi::td::UniqueElementTriplet> const &sys_diff)
 {
-    // TODO> Delete this
-    // return 0;
-    // ------------------
+#if defined(FIVP_NO_MRO_STORAGE)
+    // Only checkpoint-diff persistence is disabled. The caller has already
+    // computed and submitted the RTL/system hashes to Dhash. CRO/reference
+    // creation and terminal captures use separate paths.
+    return 0;
+#else
     int ret = 0;
     static std::filesystem::path h5_uid_path =
         util::concat("UID_", std::to_string(orig_faulty_target_id), "_", std::to_string(orig_injection_bit));
@@ -311,6 +320,7 @@ int CpuMultiplexerBehavior::write_diff(uint64_t current_clock_cycle, size_t orig
                                           current_clock_cycle);
     }
     return ret;
+#endif // FIVP_NO_MRO_STORAGE
 }
 #endif
 std::vector<uint64_t> const &CpuMultiplexerBehavior::get_injection_cycles(size_t target_id, size_t inj_bit)

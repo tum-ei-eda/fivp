@@ -7,6 +7,9 @@
 set(FIVP_SUPPORTED_MODES rtl crb crb_cmsk crb_mls crb_cdif_feec)
 set(FIVP_SUPPORTED_VPS cv32e40p cv32e40s cva6 uquintus)
 
+# Storage policy is independent of checkpoint masking and Dhash equivalence.
+option(FIVP_STORE_MRO "Persist checkpoint MRO and diff payloads" ON)
+
 function(fivp_resolve_mode mode vp)
     if(NOT mode IN_LIST FIVP_SUPPORTED_MODES)
         message(FATAL_ERROR
@@ -27,6 +30,9 @@ function(fivp_resolve_mode mode vp)
     endif()
 
     set(definitions DO_COMPARE_V2 EOS_DIFF)
+    if(NOT FIVP_STORE_MRO)
+        list(APPEND definitions FIVP_NO_MRO_STORAGE)
+    endif()
     set(boot CHECKPOINT)
     set(converge NONE)
     set(expected_FORCE_RTL ON)

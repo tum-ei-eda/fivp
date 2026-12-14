@@ -153,6 +153,28 @@ foreach(mode IN ITEMS crb crb_cmsk crb_cdif_feec)
     expect_success("${mode}" uquintus)
 endforeach()
 
+# Retention is independent of every supported core/profile contract. It only
+# adds the writer gate; hash, checkpoint, EOS and convergence settings stay put.
+expect_equal("${FIVP_STORE_MRO}" "ON" "MRO storage default")
+foreach(pair IN ITEMS
+        "cv32e40p/rtl" "cv32e40p/crb" "cv32e40p/crb_cmsk"
+        "cv32e40p/crb_mls" "cv32e40p/crb_cdif_feec"
+        "cv32e40s/rtl" "cv32e40s/crb" "cva6/rtl"
+        "uquintus/rtl" "uquintus/crb" "uquintus/crb_cmsk" "uquintus/crb_cdif_feec")
+    string(REPLACE "/" ";" parts "${pair}")
+    list(GET parts 0 vp)
+    list(GET parts 1 mode)
+    set(expected_with_storage "${contract_${mode}_definitions}")
+    set(FIVP_STORE_MRO OFF)
+    fivp_resolve_mode("${mode}" "${vp}")
+    expect_result("${expected_with_storage};FIVP_NO_MRO_STORAGE"
+        "${contract_${mode}_boot}" "${contract_${mode}_converge}" "${pair} storage off")
+    set(FIVP_STORE_MRO ON)
+    fivp_resolve_mode("${mode}" "${vp}")
+    expect_result("${expected_with_storage}" "${contract_${mode}_boot}"
+        "${contract_${mode}_converge}" "${pair} storage on again")
+endforeach()
+
 # Matching legacy cache entries are harmless, including CMake's boolean spellings.
 expect_success(rtl cv32e40p -DFORCE_RTL:BOOL=TRUE -DSYS_DIFF:BOOL=FALSE
     -DDYNAMIC_SYSHASH_ENABLED:BOOL=NO -DNOSTORE_DATABASE_OF_DIFFS:BOOL=0
