@@ -269,9 +269,17 @@ work statement counts executed RTL cycles, not all host scheduler events.
 Passed captures are retained (roughly two additional checkpoint sets) so a resume
 can recheck their bytes before reuse; input/model/configuration changes require
 a new output directory. Failed attempts retain their logs and captures.
+Only simulator exit code 1 accompanied by the HDF5 `errno = 11` lock-refusal
+diagnostic is retried, at most three times with 0.25, 0.5 and 1 second delays.
+Every attempt retains a separate capture, and the final record lists earlier
+lock failures. A retry must pass the same marker and full-payload comparisons.
 `--jobs auto` uses the available CPU affinity, falling back to logical CPU count;
 explicit positive job counts remain available. Ctrl-C cancels native process
-groups. The per-probe wall timeout is separate from simulated runtime limits.
+groups. The per-probe wall timeout includes setup, all attempts, retry delays
+and validation; retries never reset its deadline. No result finishing after the
+deadline is accepted. Synchronous filesystem operations may delay reporting a
+timeout or cancellation until they return. This wall timeout is separate from
+simulated runtime limits.
 
 The proof obligation is conditional: the serialized representation must include
 all continuation-relevant state, and execution must be deterministic with fixed
@@ -296,4 +304,5 @@ a restart at the fixture's already-triggered termination boundary.
 Run it separately for SACC-off and SACC-on builds. The fixture executes ordinary
 RV32IM instructions; SACC-on validates the changed core model, not SACC instruction
 coverage. Python unit tests additionally check domain validation and exact
-payload mismatch rejection: `python tests/test_verify_checkpoints.py`.
+payload mismatch rejection, HDF5 retry handling, the shared timeout budget and
+cancellation: `python tests/test_verify_checkpoints.py`.

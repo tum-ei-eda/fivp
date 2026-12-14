@@ -23,6 +23,7 @@ FILES = ('referenceRTL_cpu.bin', 'referenceRTL_replay_cpu.bin', 'memory.bin',
          'referenceRTL_if.bin', 'checkpoint.meta', 'syshashes.bin')
 MAGIC = 0x3150435155494646  # checked against the native metadata below
 EOS_STOP = (1 << 64) - 1
+HDF5_LOCK_RETRY_DELAYS = (0.25, 0.5, 1.0)
 
 
 def require(condition, message):
@@ -108,7 +109,25 @@ def check_marker(capture, job):
             'Missing or inconsistent checkpoint boundary evidence')
 
 
-def probe(args, job, cancel):
+def hdf5_lock_refused(log):
+    """Recognize the transient HDF5 EAGAIN lock diagnostic, not arbitrary exits."""
+    try:
+        with log.open('rb') as stream:
+            stream.seek(0, os.SEEK_END)
+            stream.seek(max(0, stream.tell() - 65536))
+            tail = stream.read()
+    except OSError:
+        return False
+    return (b'HDF5-DIAG' in tail and b'unable to lock file' in tail and
+            b'errno = 11' in tail and b'Resource temporarily unavailable' in tail)
+
+
+def check_probe_budget(cancel, deadline):
+    require(not cancel.is_set() and time.monotonic() < deadline,
+            'Probe cancelled or wall-time limit exceeded')
+
+
+def probe_once(args, job, cancel, deadline):
     directory = args.output / job['id']
     directory.mkdir(exist_ok=True)
     expected = args.cro / ('eos' if job['kind'] == 'eos' else str(job['end']))
@@ -120,9 +139,6 @@ def probe(args, job, cancel):
         attempt += 1
         capture = directory / f'capture-{attempt}'
     capture.mkdir()
-    import h5py
-    with h5py.File(capture / 'result.h5', 'x') as handle:
-        handle.create_group('run')
     command = [str(args.binary), '--mode=RTL', '--boot=CHECKPOINT', '--converge=NONE', '--force_rtl',
                '--cro=' + str(args.cro if not job['start'] else args.cro / str(job['start'])),
                '--elfs=' + str(args.elf), '--vp=' + str(args.vp), '--etiss=' + str(args.etiss),
@@ -132,20 +148,57 @@ def probe(args, job, cancel):
     save(directory / 'command.json', command)
     started = time.monotonic()
     try:
+        check_probe_budget(cancel, deadline)
+        import h5py
+        with h5py.File(capture / 'result.h5', 'x') as handle:
+            handle.create_group('run')
         with (capture / 'simulation.log').open('wb') as log:
+            check_probe_budget(cancel, deadline)
             process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
             while process.poll() is None:
-                if cancel.wait(.1) or time.monotonic() - started > args.timeout:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or cancel.wait(min(.1, remaining)):
                     os.killpg(process.pid, signal.SIGKILL)
                     process.wait()
                     raise ValueError('Probe cancelled or wall-time limit exceeded')
+            check_probe_budget(cancel, deadline)
             require(process.returncode == 0, f'Simulator exited with {process.returncode}')
         check_marker(capture, job)
         result['compared_files'] = compare_images(capture / 'checkpoint-segment', expected)
+        check_probe_budget(cancel, deadline)
         result['passed'] = True
     except (OSError, ValueError, RuntimeError) as error:
         result['error'] = str(error)
     result.update(seconds=time.monotonic() - started, capture=str(capture.relative_to(args.output)))
+    return result
+
+
+def probe(args, job, cancel):
+    """Retry transient HDF5 lock refusals within one wall-time budget."""
+    started = time.monotonic()
+    deadline = started + args.timeout
+    transient_attempts = []
+    for delay in (*HDF5_LOCK_RETRY_DELAYS, None):
+        result = probe_once(args, job, cancel, deadline)
+        log = args.output / result['capture'] / 'simulation.log'
+        retryable = (result.get('error') == 'Simulator exited with 1' and
+                     hdf5_lock_refused(log) and not cancel.is_set())
+        if not retryable or delay is None:
+            break
+        transient_attempts.append({'capture': result['capture'], 'error': result['error']})
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            result['error'] = 'Probe cancelled or wall-time limit exceeded'
+            break
+        if cancel.wait(min(delay, remaining)):
+            result['error'] = 'Probe cancelled after a transient HDF5 lock refusal'
+            break
+        if time.monotonic() >= deadline:
+            result['error'] = 'Probe cancelled or wall-time limit exceeded'
+            break
+    result['seconds'] = time.monotonic() - started
+    if transient_attempts:
+        result['transient_hdf5_lock_attempts'] = transient_attempts
     return result
 
 
@@ -283,7 +336,8 @@ def main(argv=None):
     parser.add_argument('--checkpoints', nargs='+', type=int, required=True,
                         help='Declared restart cycles; cold boot is always included and no rejected checkpoint is removed')
     parser.add_argument('--jobs', type=jobs, default='auto')
-    parser.add_argument('--timeout', type=float, default=13000, help='Wall seconds per probe')
+    parser.add_argument('--timeout', type=float, default=13000,
+                        help='Wall seconds per probe, including retries and backoff')
     args = parser.parse_args(argv)
     try:
         return verify(args)
