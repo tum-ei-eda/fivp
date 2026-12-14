@@ -23,6 +23,11 @@
 # JOBS = 2
 # PYTHON = .venv/bin/python
 
+# Optional: disable ETISS's LLVM JIT when LLVM/Clang development packages
+# are unavailable or incomplete. TCC/GCC keep their existing settings.
+# This setting is independent of unrelated command-line CMAKE_ARGS.
+# ENABLE_JIT_LLVM = OFF
+
 # Extra CMake options use shell quoting, unlike the path settings above.
 # CMAKE_ARGS = -DETISS_ENABLE_SYNCTIME_EXCEPTIONS=ON
 # CTEST_ARGS = -R runtime_arguments

@@ -91,6 +91,69 @@ class MakeArguments(MakeEntry):
 
 
 @unittest.skipUnless(CMAKE, 'CMake is unavailable')
+class MakeJitConfiguration(MakeEntry):
+    def setUp(self):
+        super().setUp()
+        self.env.pop('ENABLE_JIT_LLVM', None)
+        (self.root / 'CMakeLists.txt').write_text(textwrap.dedent('''\
+            cmake_minimum_required(VERSION 3.15)
+            project(jit_probe LANGUAGES NONE)
+            option(ENABLE_JIT_LLVM "Enable the optional LLVM JIT" ON)
+        '''))
+
+    def assert_llvm_jit(self, expected):
+        cache = (self.root / 'build' / 'CMakeCache.txt').read_text()
+        self.assertIn(f'ENABLE_JIT_LLVM:BOOL={expected}\n', cache)
+
+    def test_unset_preserves_upstream_default_and_cached_selection(self):
+        self.invoke(CMAKE, 'configure')
+        self.assert_llvm_jit('ON')
+        # A cache selected directly through CMake must also survive when the
+        # optional Make setting is either absent or explicitly empty.
+        for selected in ('ON', 'OFF'):
+            result = subprocess.run(
+                [CMAKE, '-S', '.', '-B', 'build',
+                 f'-DENABLE_JIT_LLVM:BOOL={selected}'],
+                cwd=self.root, env=self.env, text=True, stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stdout)
+            for arguments in ((), ('ENABLE_JIT_LLVM=',)):
+                with self.subTest(selected=selected, arguments=arguments):
+                    self.invoke(CMAKE, 'configure', *arguments)
+                    self.assert_llvm_jit(selected)
+
+    def test_local_disable_overrides_cache_with_unrelated_cmake_args(self):
+        self.invoke(CMAKE, 'configure')
+        self.assert_llvm_jit('ON')
+        (self.root / 'config.mk').write_text('ENABLE_JIT_LLVM = OFF\n')
+        self.invoke(CMAKE, 'configure',
+                    'CMAKE_ARGS=-DFIVP_UQUINTUS_SACC:BOOL=ON '
+                    '-DCMAKE_BUILD_TYPE=Debug')
+        self.assert_llvm_jit('OFF')
+        cache = (self.root / 'build' / 'CMakeCache.txt').read_text()
+        self.assertIn('FIVP_UQUINTUS_SACC:BOOL=ON\n', cache)
+        self.assertIn('CMAKE_BUILD_TYPE:UNINITIALIZED=Debug\n', cache)
+
+    def test_explicit_selection_and_command_line_precedence(self):
+        for config, arguments, expected in (
+                ('', ('ENABLE_JIT_LLVM=ON',), 'ON'),
+                ('ENABLE_JIT_LLVM = ON\n', (), 'ON'),
+                ('ENABLE_JIT_LLVM = OFF\n', ('ENABLE_JIT_LLVM=ON',), 'ON'),
+                ('ENABLE_JIT_LLVM = ON\n', ('ENABLE_JIT_LLVM=OFF',), 'OFF')):
+            with self.subTest(config=config, arguments=arguments):
+                (self.root / 'config.mk').write_text(config)
+                self.invoke(CMAKE, 'configure', *arguments)
+                self.assert_llvm_jit(expected)
+
+    def test_cmake_args_can_override_the_make_setting(self):
+        for selected, override in (('OFF', 'ON'), ('ON', 'OFF')):
+            with self.subTest(selected=selected, override=override):
+                self.invoke(CMAKE, 'configure', f'ENABLE_JIT_LLVM={selected}',
+                            f'CMAKE_ARGS=-DENABLE_JIT_LLVM:BOOL={override}')
+                self.assert_llvm_jit(override)
+
+
+@unittest.skipUnless(CMAKE, 'CMake is unavailable')
 class MakeParallelBuild(MakeEntry):
     def check_generator(self, generator):
         (self.root / 'CMakeLists.txt').write_text(textwrap.dedent('''\

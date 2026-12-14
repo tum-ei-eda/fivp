@@ -38,6 +38,7 @@ help:
 	  'make clean     Remove compiled outputs using the configured build tool' \
 	  '' \
 	  'Defaults: VP=cv32e40p MODE=rtl BUILD_TYPE=Release' \
+	  'ETISS LLVM JIT: set ENABLE_JIT_LLVM=OFF to omit its optional LLVM/Clang dependencies.' \
 	  'Build jobs: explicit JOBS, otherwise make -jN, otherwise 2 (also for bare -j)' \
 	  'Build directory: build/<VP>-<MODE> (override with BUILD_DIR)' \
 	  'Example: make VP=uquintus MODE=rtl JOBS=2' \
@@ -55,6 +56,7 @@ configure:
 	  -DVP="$(VP)" -DMODE="$(MODE)" \
 	  -DCMAKE_BUILD_TYPE="$(BUILD_TYPE)" -DCMAKE_CXX_STANDARD=17 \
 	  -DBUILD_TESTING="$(BUILD_TESTING)" \
+	  $(if $(ENABLE_JIT_LLVM),-DENABLE_JIT_LLVM:BOOL="$(ENABLE_JIT_LLVM)") \
 	  -DFIVP_BENDER_EXECUTABLE="$(shell command -v "$(BENDER)")" \
 	  $(foreach var,$(FIVP_CMAKE_PATHS),$(if $($(var)),-D$(var)="$($(var))")) \
 	  $(CMAKE_ARGS)

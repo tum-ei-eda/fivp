@@ -74,6 +74,15 @@ memory; configuration, RTL generation and final linking can have serial phases.
 `config.mk` is ignored by Git; command-line assignments override its settings.
 Existing environment values also supply settings that the file leaves unset.
 
+For builds using TCC/GCC JIT, set `ENABLE_JIT_LLVM = OFF` in `config.mk` when
+LLVM/Clang development packages are unavailable or incomplete. Make forwards
+this setting separately, so unrelated command-line `CMAKE_ARGS` do not discard
+it. An unset setting preserves the existing CMake cache or ETISS's upstream
+default. Set `ENABLE_JIT_LLVM=ON` to opt in with complete LLVM/Clang development
+libraries. TCC/GCC JIT settings remain unchanged. This option affects the ETISS
+source fallback; it does not rebuild or alter an installed ETISS package.
+For direct CMake use, pass `-DENABLE_JIT_LLVM=OFF` to disable the optional JIT.
+
 ```sh
 make help
 make VP=uquintus MODE=rtl JOBS=2
@@ -96,6 +105,7 @@ model-generation toolchain. Select supported combinations from the
 | `make clean` | Invoke the selected build directory's clean target. Retains configuration, dependency sources and campaign results. |
 | `BUILD_TYPE=RelWithDebInfo` | Choose Release (default), RelWithDebInfo or Debug. |
 | `BUILD_DIR=path` | Override the build directory. For an existing CMake build, also pass its `VP`, `MODE` and `BUILD_TYPE`; Make defaults replace these cached settings. |
+| `ENABLE_JIT_LLVM=OFF` | Disable the optional ETISS LLVM JIT when building ETISS from source. When unset, preserve the cache or upstream default. |
 | `CMAKE_ARGS='...'` | Supply additional CMake arguments, using shell quoting. |
 | `CTEST_ARGS='-R runtime_arguments'` | Select tests or supply additional CTest options. |
 
@@ -114,6 +124,9 @@ Path settings do not need surrounding quotes, even when they contain spaces.
 ```sh
 make CMAKE_ARGS='-DPYTHON_LIBRARY="/path with spaces/libpython3.11.so" -DPYTHON_INCLUDE_DIR=/path/to/python/include'
 ```
+
+`CMAKE_ARGS` is appended after the named settings, so an explicit
+`-DENABLE_JIT_LLVM=ON` there also overrides `ENABLE_JIT_LLVM=OFF` in `config.mk`.
 
 The Makefile forwards `SYSTEMC_HOME`, `ETISS_PREFIX`, `VERILATOR_ROOT`,
 `VRTLMOD_ROOT`, `CMAKE_PREFIX_PATH`, `BOOST_ROOT` and `hdf5_DIR` when set. Tool
